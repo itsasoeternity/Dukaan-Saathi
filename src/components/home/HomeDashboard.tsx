@@ -14,11 +14,12 @@ import {
   PackageX,
   ChevronRight,
   ShoppingCart,
+  ReceiptText,
   BookOpen,
   Package,
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, CartesianGrid } from 'recharts';
-import { Customer, Language, Product, ReminderLog, ShelfScan, ShopProfile, Transaction } from '../../types';
+import { Bill, Customer, Language, Product, ReminderLog, ShelfScan, ShopProfile, Transaction } from '../../types';
 import { translations } from '../../utils/translations';
 import { formatPaise } from '../../lib/money';
 import { createWhatsAppShareUrl } from '../../lib/reminders';
@@ -41,6 +42,7 @@ interface HomeDashboardProps {
   customers: Customer[];
   transactions: Transaction[];
   reminders: ReminderLog[];
+  bills: Bill[];
   catalog: Product[];
   cashFlow7Days: Array<RangeSummary & { label: string; date: string }>;
   scans: ShelfScan[];
@@ -62,6 +64,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   customers,
   transactions,
   reminders,
+  bills,
   catalog,
   cashFlow7Days,
   scans,
@@ -91,7 +94,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     const notes = transactions
       .filter((tx) => {
         const t = new Date(tx.confirmed_at).getTime();
-        return tx.type !== 'payment' && t >= from.getTime() && t < to.getTime();
+        return (tx.type === 'credit' || tx.type === 'sale') && tx.book !== 'self' && t >= from.getTime() && t < to.getTime();
       })
       .map((tx) => tx.note);
     const products = topProductsFromNotes(notes, catalog, 5);
@@ -101,8 +104,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const storeTotals = [
     { label: 'Grahak', value: customers.length },
     { label: 'Phone (sehmati se)', value: customers.filter((c) => c.phone && c.consent_given_at).length },
-    { label: 'Kul entries', value: transactions.length },
-    { label: 'Voice entries', value: transactions.filter((t) => t.source === 'voice').length },
+    { label: 'Kul entries', value: transactions.filter((t) => t.book !== 'self').length },
+    { label: 'Voice entries', value: transactions.filter((t) => t.book !== 'self' && t.source === 'voice').length },
+    { label: 'Bills', value: bills.filter((b) => !b.cancelled).length },
     { label: 'Products', value: catalog.length },
     { label: 'Shelf photos', value: scans.length },
     { label: 'Reminders khole', value: reminders.length },
@@ -191,12 +195,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       </div>
 
       {/* Every tile is a sum over the transaction log for the chosen period */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3.5">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         {tile({ label: `Bikri (${PERIOD_LABEL[period]})`, value: formatPaise(periodSummary.sales_paise), sub: 'Counter sales', icon: <ShoppingCart className="w-4 h-4" />, tone: 'bg-indigo-50 text-indigo-600', onClick: () => onNavigate('assistant') })}
         {tile({ label: t.totalUdhaar, value: formatPaise(totalUdhaar), sub: 'Kul pending', icon: <Wallet className="w-4 h-4" />, tone: 'bg-rose-50 text-[#E4572E]', onClick: () => onNavigate('khata') })}
         {tile({ label: `Vasooli (${PERIOD_LABEL[period]})`, value: formatPaise(periodSummary.recovered_paise), sub: 'Jama hua', icon: <TrendingDown className="w-4 h-4" />, tone: 'bg-emerald-50 text-[#1F7A5C]', onClick: () => onNavigate('khata') })}
         {tile({ label: `Naya udhaar (${PERIOD_LABEL[period]})`, value: formatPaise(periodSummary.credit_given_paise), sub: `${periodSummary.transaction_count} entries`, icon: <BookOpen className="w-4 h-4" />, tone: 'bg-amber-50 text-amber-700', onClick: () => onNavigate('khata') })}
         {tile({ label: t.lowStock, value: <>{lowStockProducts.length + outOfStockProducts.length} <span className="text-xs text-gray-500 font-normal">items</span></>, sub: 'Reorder dekhein', icon: <AlertTriangle className="w-4 h-4" />, tone: 'bg-amber-50 text-[#F5A623]', onClick: () => onNavigate('stock') })}
+        {tile({ label: `Dukaan kharcha (${PERIOD_LABEL[period]})`, value: formatPaise(periodSummary.expenses_paise), sub: 'Kiraya, bijli, staff...', icon: <Wallet className="w-4 h-4" />, tone: 'bg-slate-50 text-slate-600', onClick: () => onNavigate('khata') })}
+        {tile({ label: `Bills (${PERIOD_LABEL[period]})`, value: <>{bills.filter((b) => !b.cancelled && new Date(b.date) >= from && new Date(b.date) < to).length} <span className="text-xs text-gray-500 font-normal">bill</span></>, sub: 'Naya bill banayein', icon: <ReceiptText className="w-4 h-4" />, tone: 'bg-emerald-50 text-[#1F7A5C]', onClick: () => onNavigate('bills') })}
         {tile({ label: t.overdueCustomers, value: <>{overdueCustomers.length} <span className="text-xs text-gray-500 font-normal">grahak</span></>, sub: '30 din se baaki', icon: <Users className="w-4 h-4" />, tone: 'bg-rose-50 text-rose-600', onClick: () => onNavigate('reminders') })}
       </div>
 
@@ -272,15 +278,15 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </button>
 
           <button
-            onClick={onOpenAddCustomer}
+            onClick={() => onNavigate('bills')}
             className="flex items-center gap-3 p-3.5 rounded-2xl bg-white border border-emerald-100 hover:border-emerald-300 shadow-xs text-left group active:scale-98 transition-all"
           >
             <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center flex-shrink-0 group-hover:scale-105 transition-transform">
-              <UserPlus className="w-5 h-5" />
+              <ReceiptText className="w-5 h-5" />
             </div>
             <div>
-              <p className="text-xs font-bold text-[#123D31]">{t.addCustomer}</p>
-              <p className="text-[10px] text-[#5F7A6E]">Khata register</p>
+              <p className="text-xs font-bold text-[#123D31]">Naya bill</p>
+              <p className="text-[10px] text-[#5F7A6E]">GST / cash memo, WhatsApp PDF</p>
             </div>
           </button>
         </div>

@@ -136,7 +136,7 @@ function lang(input: unknown): ReplyLanguage {
   return input === 'hindi' || input === 'english' ? input : 'hinglish';
 }
 
-const INTENTS: KhataIntent[] = ['add_credit', 'add_payment', 'add_sale', 'query_balance', 'list_overdue', 'add_customer', 'summary', 'unknown'];
+const INTENTS: KhataIntent[] = ['add_credit', 'add_payment', 'add_sale', 'add_expense', 'query_balance', 'list_overdue', 'add_customer', 'summary', 'unknown'];
 
 /**
  * Merge a Gemini parse with the deterministic parse of the same transcript.
@@ -179,6 +179,7 @@ function reconcile(transcript: string, gemini: Record<string, unknown>, customer
     candidate_customer_ids: candidates,
     amount_paise,
     items_note: rule.items_note ?? (typeof gemini.items_note === 'string' ? gemini.items_note : null),
+    ...(intent === 'add_expense' ? { expense_book: rule.expense_book ?? 'business', expense_category: rule.expense_category ?? 'Other' } : {}),
     confidence: Math.round(Math.min(geminiConfidence, needsCustomer && !matched ? 0.5 : 1) * 100) / 100,
     needs_clarification: question !== null,
     clarification_question: question,
@@ -207,7 +208,7 @@ app.post('/api/gemini/parse-khata', requireLogin, async (req: Request, res: Resp
   // we answer instantly and skip Gemini (fast and free); Gemini only handles the unclear cases.
   const rule = typed ? parseKhataText(typed, customers) : null;
   // Known intent + amount is enough: an unclear customer name is fixed on the confirm card, not by the AI.
-  const money = rule && (rule.intent === 'add_credit' || rule.intent === 'add_payment' || rule.intent === 'add_sale');
+  const money = rule && (rule.intent === 'add_credit' || rule.intent === 'add_payment' || rule.intent === 'add_sale' || rule.intent === 'add_expense');
   const ruleIsConfident = rule && rule.intent !== 'unknown' && (!money || rule.amount_paise !== null);
   if (!ai || (rule && ruleIsConfident)) {
     if (rule) {

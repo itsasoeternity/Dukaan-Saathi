@@ -13,11 +13,16 @@ import { RemindersScreen } from './components/reminders/RemindersScreen';
 import { StockScreen } from './components/stock/StockScreen';
 import { InsightsScreen } from './components/insights/InsightsScreen';
 import { SettingsScreen } from './components/settings/SettingsScreen';
+import { BillsScreen } from './components/bills/BillsScreen';
+import { ExcelExportButton } from './components/common/ExcelExportButton';
 
 import { useLedger } from './hooks/useLedger';
 import { useStock } from './hooks/useStock';
 import { Language } from './types';
 import { useShopSync } from './hooks/useShopSync';
+import { useSelf } from './hooks/useSelf';
+import { SelfApp } from './components/self/SelfApp';
+import { dueBills } from './lib/selfFinance';
 import { hasUnsynced } from './lib/storage';
 import type { PublicShop } from './services/account';
 
@@ -35,6 +40,14 @@ export default function App({ mode, shop, onLogout }: AppProps) {
     customers,
     transactions,
     reminders,
+    bills,
+    campaigns,
+    createBill,
+    cancelBill,
+    setBillShareKey,
+    saveCampaign,
+    markCampaignSent,
+    deleteCampaign,
     customerBalances,
     todaySummary,
     totalUdhaar,
@@ -47,6 +60,7 @@ export default function App({ mode, shop, onLogout }: AppProps) {
     undoLastTransaction,
     clearUndo,
     deleteTransaction,
+    deleteTransactionsFor,
     addCustomer,
     updateCustomer,
     recordConsent,
@@ -64,6 +78,11 @@ export default function App({ mode, shop, onLogout }: AppProps) {
     catalog,
     scans,
     reorderList,
+    orders,
+    markSupplierOrdered,
+    markSupplierReceived,
+    repeatOrder,
+    setSupplierPhone,
     lowStockProducts,
     outOfStockProducts,
     latestChanges,
@@ -80,7 +99,11 @@ export default function App({ mode, shop, onLogout }: AppProps) {
     resetStockToDemo,
   } = useStock(profile.id);
 
-  const sync = useShopSync(mode === 'shop', { profile, customers, transactions, reminders, catalog, scans, reorder: reorderList });
+  const selfApi = useSelf({ addTransaction, deleteTransactionsFor });
+
+  const sync = useShopSync(mode === 'shop', {
+    profile, customers, transactions, reminders, catalog, scans, reorder: reorderList, bills, campaigns, orders, self: selfApi.self,
+  });
 
   const handleLogout = async () => {
     await sync.flush();
@@ -94,6 +117,24 @@ export default function App({ mode, shop, onLogout }: AppProps) {
   };
 
   const [currentTab, setCurrentTab] = useState<NavTab>('home');
+
+  // Two spaces in one app: the shop (business) and the owner's own money (self). Remembered on this phone.
+  const [space, setSpaceState] = useState<'business' | 'self'>(() => {
+    try {
+      return localStorage.getItem('dukaan_saathi_space') === 'self' ? 'self' : 'business';
+    } catch {
+      return 'business';
+    }
+  });
+  const setSpace = (s: 'business' | 'self') => {
+    setSpaceState(s);
+    try {
+      localStorage.setItem('dukaan_saathi_space', s);
+    } catch {
+      // ignore
+    }
+    window.scrollTo({ top: 0 });
+  };
   const [isDemoGuideOpen, setIsDemoGuideOpen] = useState(false);
   const [externalVoiceTrigger, setExternalVoiceTrigger] = useState(false);
 
@@ -141,6 +182,7 @@ export default function App({ mode, shop, onLogout }: AppProps) {
   // Find last action customer name for the undo toast
   const lastActionCustomerName = React.useMemo(() => {
     if (!lastAction) return 'Customer';
+    if (lastAction.transaction.type === 'expense') return lastAction.transaction.category || 'Kharcha';
     if (!lastAction.transaction.customer_id) return 'Counter bikri';
     const c = customers.find((cust) => cust.id === lastAction.transaction.customer_id);
     return c?.name || 'Customer';
@@ -150,6 +192,9 @@ export default function App({ mode, shop, onLogout }: AppProps) {
     <div className="min-h-screen bg-[#F2F8F5] text-[#123D31] flex flex-col font-sans selection:bg-[#25D366]/30">
       {/* Top Header */}
       <Header
+        space={space}
+        onSpaceChange={setSpace}
+        selfDueCount={dueBills(selfApi.self.bills).length}
         mode={mode}
         syncStatus={sync.status}
         accountEmail={shop?.email}
@@ -158,11 +203,19 @@ export default function App({ mode, shop, onLogout }: AppProps) {
         language={profile.language}
         onLanguageChange={handleLanguageChange}
         onOpenDemoGuide={() => setIsDemoGuideOpen(true)}
-        onOpenSettings={() => setCurrentTab('settings')}
-        onOpenChat={() => setCurrentTab('assistant')}
       />
 
       {/* Main Body Layout */}
+      {space === 'self' ? (
+        <SelfApp
+          profile={profile}
+          transactions={transactions}
+          self={selfApi.self}
+          actions={selfApi}
+          addTransaction={addTransaction}
+          deleteTransaction={deleteTransaction}
+        />
+      ) : (
       <div className="flex-1 flex max-w-7xl w-full mx-auto">
         {/* Desktop Sidebar & Mobile Bottom Navigation */}
         <Navigation
@@ -191,6 +244,7 @@ export default function App({ mode, shop, onLogout }: AppProps) {
               customers={customers}
               transactions={transactions}
               reminders={reminders}
+              bills={bills}
               catalog={catalog}
               cashFlow7Days={cashFlow7Days}
               scans={scans}
@@ -231,7 +285,9 @@ export default function App({ mode, shop, onLogout }: AppProps) {
               onAddCustomer={addCustomer}
               onUpdateCustomer={updateCustomer}
               onDeleteTransaction={deleteTransaction}
+              onOpenSelf={() => setSpace('self')}
               mode={mode}
+              bills={bills}
               onRecordConsent={recordConsent}
               onWithdrawConsent={withdrawConsent}
               onDeleteCustomer={deleteCustomer}
@@ -259,6 +315,25 @@ export default function App({ mode, shop, onLogout }: AppProps) {
               onClearReorder={clearReorder}
               onPopulateReorderFromLowStock={populateReorderFromLowStock}
               onExportReorderCsv={exportReorderCsv}
+              orders={orders}
+              onMarkSupplierOrdered={markSupplierOrdered}
+              onMarkSupplierReceived={markSupplierReceived}
+              onRepeatOrder={repeatOrder}
+              onSetSupplierPhone={setSupplierPhone}
+            />
+          )}
+
+          {currentTab === 'bills' && (
+            <BillsScreen
+              profile={profile}
+              mode={mode}
+              customers={customers}
+              catalog={catalog}
+              bills={bills}
+              onCreateBill={createBill}
+              onCancelBill={cancelBill}
+              onSetShareKey={setBillShareKey}
+              onOpenSettings={() => setCurrentTab('settings')}
             />
           )}
 
@@ -270,6 +345,10 @@ export default function App({ mode, shop, onLogout }: AppProps) {
               customerBalances={customerBalances}
               reminders={reminders}
               transactions={transactions}
+              campaigns={campaigns}
+              onSaveCampaign={saveCampaign}
+              onMarkCampaignSent={markCampaignSent}
+              onDeleteCampaign={deleteCampaign}
               onUpdateProfile={setProfile}
               onLogReminderOpened={logReminderOpened}
               onOpenUpiQr={handleOpenUpiQr}
@@ -293,6 +372,7 @@ export default function App({ mode, shop, onLogout }: AppProps) {
               onUpdateProfile={setProfile}
               onResetToDemo={handleResetAllToDemo}
               onClearAllData={clearAllData}
+              excelSlot={<ExcelExportButton profile={profile} customers={customers} transactions={transactions} bills={bills} className="w-full py-2.5 px-3 rounded-xl bg-gray-50 hover:bg-emerald-50 text-[#0B3D2E] font-bold text-xs flex items-center justify-center gap-1.5 border border-emerald-200" />}
               onExportData={exportData}
               onImportData={importData}
               mode={mode}
@@ -302,6 +382,7 @@ export default function App({ mode, shop, onLogout }: AppProps) {
           )}
         </main>
       </div>
+      )}
 
       {/* Floating 5-Second Undo Toast */}
       <UndoToast

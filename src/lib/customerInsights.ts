@@ -28,7 +28,7 @@ function roundLimit(paise: number): number {
  * repayment record: more cycles repaid -> a bit more room, an unpaid old balance -> less.
  */
 export function suggestCreditLimit(txs: LedgerTx[], score: number, now = new Date()): CreditLimitSuggestion {
-  const sorted = [...txs].filter((t) => t.type !== 'sale').sort((a, b) => a.confirmed_at.localeCompare(b.confirmed_at));
+  const sorted = [...txs].filter((t) => t.type === 'credit' || t.type === 'payment').sort((a, b) => a.confirmed_at.localeCompare(b.confirmed_at));
   let balance = 0;
   let peak = 0;
   let maxRepaid = 0;

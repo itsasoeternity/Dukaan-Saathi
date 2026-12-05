@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Home,
   BookOpen,
@@ -8,11 +8,25 @@ import {
   Settings,
   BellRing,
   Sparkles,
+  ReceiptText,
+  MoreHorizontal,
 } from 'lucide-react';
 import { Language } from '../../types';
 import { translations } from '../../utils/translations';
 
-export type NavTab = 'home' | 'khata' | 'assistant' | 'stock' | 'reminders' | 'insights' | 'settings';
+export type NavTab = 'home' | 'khata' | 'assistant' | 'bills' | 'stock' | 'reminders' | 'insights' | 'settings';
+
+type NavItem = { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> };
+
+const MobileTab: React.FC<{ item: NavItem; active: boolean; onClick: () => void }> = ({ item, active, onClick }) => {
+  const Icon = item.icon;
+  return (
+    <button onClick={onClick} className={`flex-1 flex flex-col items-center justify-center py-1 ${active ? 'text-[#0B3D2E] font-bold' : 'text-[#5F7A6E]'}`}>
+      <Icon className={`w-5 h-5 ${active ? 'text-[#1F7A5C]' : ''}`} />
+      <span className="text-[10px] mt-0.5">{item.label}</span>
+    </button>
+  );
+};
 
 interface NavigationProps {
   currentTab: NavTab;
@@ -31,13 +45,23 @@ export const Navigation: React.FC<NavigationProps> = ({
 }) => {
   const t = translations[language].tabs;
 
-  const navItems = [
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const billItem: NavItem = { id: 'bills', label: 'Bill', icon: ReceiptText };
+  const navItems: NavItem[] = [
     { id: 'home' as NavTab, label: t.home, icon: Home },
     { id: 'khata' as NavTab, label: t.khata, icon: BookOpen },
+    billItem,
     { id: 'stock' as NavTab, label: t.stock, icon: Package },
     { id: 'reminders' as NavTab, label: 'Reminders', icon: BellRing },
     { id: 'insights' as NavTab, label: t.insights, icon: TrendingUp },
     { id: 'settings' as NavTab, label: t.settings, icon: Settings },
+  ];
+  const moreItems: NavItem[] = [
+    { id: 'stock', label: t.stock, icon: Package },
+    { id: 'reminders', label: 'Reminders', icon: BellRing },
+    { id: 'insights', label: t.insights, icon: TrendingUp },
+    { id: 'assistant', label: 'Saathi Chat', icon: Sparkles },
+    { id: 'settings', label: t.settings, icon: Settings },
   ];
 
   return (
@@ -112,70 +136,59 @@ export const Navigation: React.FC<NavigationProps> = ({
         </div>
       </aside>
 
-      {/* Mobile Bottom Navigation Bar (Visible on screens < lg) */}
+      {/* Mobile bottom bar: the 4 most used screens + mic; everything else under "Aur" */}
+      {isMoreOpen && (
+        <div className="lg:hidden fixed inset-0 z-40 bg-black/40" onClick={() => setIsMoreOpen(false)}>
+          <div
+            className="absolute bottom-16 left-0 right-0 mx-2 mb-2 bg-white rounded-3xl shadow-2xl p-3 grid grid-cols-3 gap-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {moreItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    onTabChange(item.id);
+                    setIsMoreOpen(false);
+                  }}
+                  className={`flex flex-col items-center gap-1 p-3 rounded-2xl text-xs font-bold ${
+                    currentTab === item.id ? 'bg-[#DDF3E7] text-[#0B3D2E]' : 'text-[#5F7A6E] hover:bg-[#F2F8F5]'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-emerald-100 shadow-[0_-4px_16px_rgba(11,61,46,0.08)] px-2 pb-safe">
         <div className="max-w-md mx-auto flex items-center justify-between relative h-16">
-          {/* Home */}
-          <button
-            onClick={() => onTabChange('home')}
-            className={`flex-1 flex flex-col items-center justify-center py-1 transition-colors ${
-              currentTab === 'home' ? 'text-[#0B3D2E] font-bold' : 'text-[#5F7A6E]'
-            }`}
-          >
-            <Home className={`w-5 h-5 ${currentTab === 'home' ? 'text-[#1F7A5C]' : ''}`} />
-            <span className="text-[10px] mt-0.5">{t.home}</span>
-          </button>
-
-          {/* Khata */}
-          <button
-            onClick={() => onTabChange('khata')}
-            className={`flex-1 flex flex-col items-center justify-center py-1 transition-colors ${
-              currentTab === 'khata' ? 'text-[#0B3D2E] font-bold' : 'text-[#5F7A6E]'
-            }`}
-          >
-            <BookOpen className={`w-5 h-5 ${currentTab === 'khata' ? 'text-[#1F7A5C]' : ''}`} />
-            <span className="text-[10px] mt-0.5">{t.khata}</span>
-          </button>
-
-          {/* Large Floating Centre Mic Button */}
-          <div className="relative -top-5 flex-1 flex justify-center">
+          {[navItems[0], navItems[1]].map((item) => (
+            <MobileTab key={item.id} item={item} active={currentTab === item.id} onClick={() => onTabChange(item.id)} />
+          ))}
+          <div className="flex-1 flex justify-center">
             <button
               onClick={() => {
                 onTabChange('assistant');
                 onQuickMicPress();
               }}
-              className={`w-14 h-14 rounded-full flex items-center justify-center shadow-lg transition-transform active:scale-95 ${
-                isRecording
-                  ? 'bg-rose-500 text-white ring-4 ring-rose-300 animate-pulse'
-                  : 'bg-gradient-to-tr from-[#0B3D2E] via-[#1F7A5C] to-[#25D366] text-white ring-4 ring-[#DDF3E7]'
-              }`}
-              title="Press to speak Voice Khata"
+              className={`-mt-8 w-14 h-14 rounded-full flex items-center justify-center shadow-lg border-4 border-white ${
+                isRecording ? 'bg-rose-500 animate-pulse' : 'bg-gradient-to-tr from-[#0B3D2E] to-[#25D366]'
+              } text-white`}
+              aria-label="Bolkar entry"
             >
-              <Mic className={`w-6 h-6 ${isRecording ? 'animate-bounce' : ''}`} />
+              <Mic className="w-6 h-6" />
             </button>
           </div>
-
-          {/* Stock */}
-          <button
-            onClick={() => onTabChange('stock')}
-            className={`flex-1 flex flex-col items-center justify-center py-1 transition-colors ${
-              currentTab === 'stock' ? 'text-[#0B3D2E] font-bold' : 'text-[#5F7A6E]'
-            }`}
-          >
-            <Package className={`w-5 h-5 ${currentTab === 'stock' ? 'text-[#1F7A5C]' : ''}`} />
-            <span className="text-[10px] mt-0.5">{t.stock}</span>
-          </button>
-
-          {/* Reminders / More */}
-          <button
-            onClick={() => onTabChange('reminders')}
-            className={`flex-1 flex flex-col items-center justify-center py-1 transition-colors ${
-              currentTab === 'reminders' ? 'text-[#0B3D2E] font-bold' : 'text-[#5F7A6E]'
-            }`}
-          >
-            <BellRing className={`w-5 h-5 ${currentTab === 'reminders' ? 'text-[#1F7A5C]' : ''}`} />
-            <span className="text-[10px] mt-0.5">Reminder</span>
-          </button>
+          <MobileTab item={billItem} active={currentTab === 'bills'} onClick={() => onTabChange('bills')} />
+          <MobileTab
+            item={{ id: 'settings', label: 'Aur', icon: MoreHorizontal }}
+            active={isMoreOpen || moreItems.some((m) => m.id === currentTab)}
+            onClick={() => setIsMoreOpen((v) => !v)}
+          />
         </div>
       </nav>
     </>

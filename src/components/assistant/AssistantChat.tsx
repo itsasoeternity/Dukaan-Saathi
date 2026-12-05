@@ -37,6 +37,7 @@ import { useAudioRecorder } from '../../hooks/useAudioRecorder';
 import { buildReceiptMessage, createWhatsAppUrl } from '../../lib/reminders';
 import { statementUrl } from '../../lib/statement';
 import { useChatHistory } from '../../hooks/useChatHistory';
+import { BUSINESS_CATEGORIES, SELF_CATEGORIES } from '../khata/ExpenseBook';
 import { formatRelativeDate } from '../../utils/formatters';
 
 interface AssistantChatProps {
@@ -61,13 +62,22 @@ interface Draft {
   newCustomerName: string;
   amountInput: string; // rupees as typed
   note: string;
+  /** expense drafts: shop or the owner's own, and category */
+  book?: 'business' | 'self';
+  category?: string;
 }
+
+/** Entries that are not tied to a customer. */
+const noCustomer = (t: TransactionType) => t === 'sale' || t === 'expense';
 
 const NEW_CUSTOMER = '__new__';
 
 function draftFromParsed(p: AiParsedKhata): Draft {
-  const type: TransactionType = p.intent === 'add_payment' ? 'payment' : p.intent === 'add_sale' ? 'sale' : 'credit';
+  const type: TransactionType =
+    p.intent === 'add_payment' ? 'payment' : p.intent === 'add_sale' ? 'sale' : p.intent === 'add_expense' ? 'expense' : 'credit';
   return {
+    book: p.expense_book,
+    category: p.expense_category,
     type,
     customerId: p.matched_customer_id ?? '',
     newCustomerName: p.matched_customer_id ? '' : p.customer_name,
@@ -149,7 +159,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
   };
 
   const handleParsedResponse = (parsed: AiParsedKhata, entrySource: 'voice' | 'text') => {
-    if (parsed.intent === 'add_credit' || parsed.intent === 'add_payment' || parsed.intent === 'add_sale') {
+    if (parsed.intent === 'add_credit' || parsed.intent === 'add_payment' || parsed.intent === 'add_sale' || parsed.intent === 'add_expense') {
       const id = `card-${Date.now()}`;
       setDrafts((prev) => ({ ...prev, [id]: draftFromParsed(parsed) }));
       setMessages((prev) => [
@@ -262,7 +272,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
   const draftProblem = (d: Draft): string | null => {
     const paise = parseRupeeInput(d.amountInput);
     if (paise === null || paise <= 0) return 'Rashi daaliye';
-    if (d.type !== 'sale') {
+    if (!noCustomer(d.type)) {
       if (!d.customerId) return 'Grahak chuniye';
       if (d.customerId === NEW_CUSTOMER && !d.newCustomerName.trim()) return 'Naye grahak ka naam likhiye';
     }
@@ -277,7 +287,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
 
     let customerId: string | null = null;
     let name = 'Counter';
-    if (d.type !== 'sale') {
+    if (!noCustomer(d.type)) {
       if (d.customerId === NEW_CUSTOMER) {
         // No phone number is stored for customers created by voice, so no consent is needed yet.
         const created = onAddCustomer({ name: d.newCustomerName.trim(), phone: '', note: 'Voice entry se add kiya', consent_given_at: null });
@@ -293,21 +303,24 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
       customer_id: customerId,
       type: d.type,
       amount_paise,
-      note: d.note.trim() || (d.type === 'credit' ? 'Udhaar saman' : d.type === 'payment' ? 'Payment jama' : 'Counter bikri'),
+      note: d.note.trim() || (d.type === 'credit' ? 'Udhaar saman' : d.type === 'payment' ? 'Payment jama' : d.type === 'expense' ? d.category ?? 'Kharcha' : 'Counter bikri'),
       source: msg.entrySource ?? 'text',
+      ...(d.type === 'expense' ? { book: d.book ?? 'business', category: d.category ?? 'Other' } : {}),
     });
 
     setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, confirmed: true } : m)));
     setEditingCardId(null);
 
-    if (d.type === 'sale') {
+    if (d.type === 'expense') {
+      pushBot(`✅ ${formatPaise(amount_paise)} ${d.book === 'self' ? 'aapke apne (Self) kharche' : 'dukaan ke kharche'} mein likh diya (${d.category ?? 'Other'}).`);
+    } else if (d.type === 'sale') {
       pushBot(`✅ ${formatPaise(amount_paise)} aaj ki bikri mein jod diya. Aaj ki kul bikri: ${formatPaise(todaySummary.sales_paise + amount_paise)}.`);
     } else {
       const before = customerId ? customerBalances.get(customerId)?.balance ?? 0 : 0;
       const after = d.type === 'credit' ? before + amount_paise : before - amount_paise;
       pushBot(
         `✅ ${name} ke khate mein ${formatPaise(amount_paise)} ${d.type === 'credit' ? 'udhaar likh diya' : 'jama ho gaya'}. Naya baaki: ${formatPaise(after)}.`,
-        customerId ? { receipt: { customerId, type: d.type, amountPaise: amount_paise, balancePaise: after } } : {},
+        customerId && (d.type === 'credit' || d.type === 'payment') ? { receipt: { customerId, type: d.type, amountPaise: amount_paise, balancePaise: after } } : {},
       );
     }
   };
@@ -521,9 +534,37 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
                             <option value="credit">Udhaar diya (+ baaki)</option>
                             <option value="payment">Jama / payment mila (− baaki)</option>
                             <option value="sale">Counter bikri (grahak nahi)</option>
+                            <option value="expense">Kharcha</option>
                           </select>
                         </div>
-                        {draft.type !== 'sale' && (
+                        {draft.type === 'expense' && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[10px] font-bold text-gray-600">Kiska kharcha</label>
+                              <select
+                                value={draft.book ?? 'business'}
+                                onChange={(e) => updateDraft(msg.id, { book: e.target.value as 'business' | 'self', category: undefined })}
+                                className="w-full p-1.5 rounded-lg border border-emerald-200 bg-white text-xs"
+                              >
+                                <option value="business">Dukaan</option>
+                                <option value="self">Self (apna)</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-bold text-gray-600">Category</label>
+                              <select
+                                value={draft.category ?? 'Other'}
+                                onChange={(e) => updateDraft(msg.id, { category: e.target.value })}
+                                className="w-full p-1.5 rounded-lg border border-emerald-200 bg-white text-xs"
+                              >
+                                {(draft.book === 'self' ? SELF_CATEGORIES : BUSINESS_CATEGORIES).map((c) => (
+                                  <option key={c} value={c}>{c}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                        )}
+                        {!noCustomer(draft.type) && (
                           <div>
                             <label className="text-[10px] font-bold text-gray-600">Grahak</label>
                             {(() => {
@@ -592,7 +633,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
                     ) : (
                       <>
                         <div className="space-y-1.5 my-2">
-                          {draft.type !== 'sale' && (
+                          {!noCustomer(draft.type) && (
                             <div className="flex justify-between items-center gap-2">
                               <span className="text-[#5F7A6E]">Grahak:</span>
                               <span className="font-extrabold text-[#0B3D2E] text-right">
@@ -611,7 +652,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
                           <div className="flex justify-between items-center">
                             <span className="text-[#5F7A6E]">Type:</span>
                             <span className="font-bold">
-                              {draft.type === 'payment' ? 'Jama (payment)' : draft.type === 'sale' ? 'Counter bikri' : 'Udhaar (credit)'}
+                              {draft.type === 'payment' ? 'Jama (payment)' : draft.type === 'sale' ? 'Counter bikri' : draft.type === 'expense' ? `Kharcha • ${draft.book === 'self' ? 'Self' : 'Dukaan'} • ${draft.category ?? 'Other'}` : 'Udhaar (credit)'}
                             </span>
                           </div>
                           {draft.note && (

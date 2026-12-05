@@ -171,3 +171,27 @@ test('statement link: shows one customer their entries and balance, no phone; wr
   await call('PUT', '/api/shop/data', { data: off }, v.cookie);
   assert.equal((await call('GET', `/api/statement/${makeStatementToken(shopId, 'c-1', key)}`)).status, 404);
 });
+
+test('bill link: shows one bill without ids or phone; cancelled or wrong key -> 404', async () => {
+  const { makeStatementToken } = await import('../src/lib/statement');
+  const v = await call('POST', '/api/auth/signup', { email: 'v5@example.test', password: 'vendor-pass-5', shopName: 'Shop Five', ownerName: 'E' });
+  const shopId = v.json.shop.id;
+  const key = 'c'.repeat(36);
+  const bill = {
+    id: 'bill-1', shop_id: shopId, number: 'B-0001', kind: 'bill', date: new Date().toISOString(), customer_id: 'c-1',
+    customer_name: 'Sharma Ji', items: [{ name: 'Atta', qty: 1, unit: 'bag', rate_paise: 46000, gst_rate: 0 }],
+    prices_include_gst: true, taxable_paise: 46000, cgst_paise: 0, sgst_paise: 0, round_off_paise: 0, total_paise: 46000,
+    payment_mode: 'udhaar', share_key: key,
+  };
+  const data = { profile: { ...initialShopProfile, name: 'Shop Five' }, customers: initialCustomers, transactions: [], reminders: [], catalog: [], scans: [], reorder: [], bills: [bill] };
+  assert.equal((await call('PUT', '/api/shop/data', { data }, v.cookie)).status, 200);
+  const ok = await call('GET', `/api/bill/${makeStatementToken(shopId, 'bill-1', key)}`);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.bill.number, 'B-0001');
+  assert.equal(ok.json.bill.share_key, undefined);
+  assert.equal(ok.json.bill.customer_id, undefined);
+  for (const c of initialCustomers) if (c.phone) assert.ok(!JSON.stringify(ok.json).includes(c.phone));
+  assert.equal((await call('GET', `/api/bill/${makeStatementToken(shopId, 'bill-1', 'd'.repeat(36))}`)).status, 404);
+  await call('PUT', '/api/shop/data', { data: { ...data, bills: [{ ...bill, cancelled: true }] } }, v.cookie);
+  assert.equal((await call('GET', `/api/bill/${makeStatementToken(shopId, 'bill-1', key)}`)).status, 404);
+});

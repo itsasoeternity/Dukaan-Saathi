@@ -8,6 +8,9 @@ import App from './App';
 import { AdminApp } from './admin/AdminApp';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { StatementPage } from './components/statement/StatementPage';
+import { BillPage } from './components/bills/BillPage';
+import { PayPage } from './components/statement/PayPage';
+import { LegalPage } from './components/legal/LegalPage';
 import { account, ApiError, Me, PublicShop } from './services/account';
 import { clearLocalData, hasUnsynced, LAST_SHOP_KEY, localOwner, readLocalData, setLocalOwner, writeLocalData } from './lib/storage';
 import { initialProducts, initialShopProfile } from './utils/seedData';
@@ -84,6 +87,12 @@ export default function Root() {
   // Customer statement links (/s/<token>) open without any login.
   const statementMatch = window.location.pathname.match(/^\/s\/([A-Za-z0-9_-]+)\/?$/);
   if (statementMatch) return <StatementPage token={statementMatch[1]} />;
+  const billMatch = window.location.pathname.match(/^\/b\/([A-Za-z0-9_-]+)\/?$/);
+  if (billMatch) return <BillPage token={billMatch[1]} />;
+  const payMatch = window.location.pathname.match(/^\/p\/([A-Za-z0-9_-]+)\/?$/);
+  if (payMatch) return <PayPage token={payMatch[1]} />;
+  if (/^\/privacy\/?$/.test(window.location.pathname)) return <LegalPage kind="privacy" />;
+  if (/^\/terms\/?$/.test(window.location.pathname)) return <LegalPage kind="terms" />;
   return <ShopRoot />;
 }
 

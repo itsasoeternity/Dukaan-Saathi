@@ -18,12 +18,14 @@ import {
 import { Language, ReminderTone, ShopProfile } from '../../types';
 import { isValidUpiId } from '../../lib/reminders';
 import { account } from '../../services/account';
+import { GstSettingsCard } from './GstSettingsCard';
 
 interface SettingsScreenProps {
   profile: ShopProfile;
   onUpdateProfile: (p: ShopProfile) => void;
   onResetToDemo: () => void;
   onClearAllData: () => void;
+  excelSlot?: React.ReactNode;
   onExportData: () => object;
   onImportData: (data: unknown) => boolean;
   mode: 'shop' | 'demo';
@@ -36,6 +38,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   onUpdateProfile,
   onResetToDemo,
   onClearAllData,
+  excelSlot,
   onExportData,
   onImportData,
   mode,
@@ -193,6 +196,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         </div>
       </form>
 
+      <GstSettingsCard profile={profile} onUpdateProfile={onUpdateProfile} />
+
       {/* Reminder settings (per shop). Sending stays manual. */}
       <div className="bg-white p-5 rounded-3xl shadow-xs border border-emerald-100 space-y-3">
         <h3 className="text-sm font-extrabold text-[#0B3D2E] flex items-center gap-2">
@@ -275,7 +280,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           {mode === 'shop' ? 'Aapka khata server par save hota hai (upar "Saved" dikhega). Extra safety ke liye JSON backup bhi le sakte hain.' : 'Demo mein data sirf isi browser mein hai. Browser data saaf karne par mit jayega.'}
         </p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {excelSlot}
           <button
             onClick={handleExportJson}
             className="py-2.5 px-3 rounded-xl bg-gray-50 hover:bg-emerald-50 text-[#0B3D2E] font-bold text-xs flex items-center justify-center gap-1.5 border border-emerald-200"
@@ -346,6 +352,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             • <strong className="text-[#0B3D2E]">Shelf scanner:</strong> khali jagah aur kam stock batata hai, sahi ginti nahi.
           </p>
           <p className="italic">Yeh product requirement hai, kanooni salah nahi. Asli pilot se pehle vakeel se review karwayein.</p>
+          <p>
+            <a href="/privacy" target="_blank" className="font-bold text-[#1F7A5C] underline">Privacy Policy</a> •{' '}
+            <a href="/terms" target="_blank" className="font-bold text-[#1F7A5C] underline">Terms</a>
+            {import.meta.env.VITE_SUPPORT_EMAIL ? (
+              <> • Support: <a href={`mailto:${import.meta.env.VITE_SUPPORT_EMAIL}`} className="underline">{import.meta.env.VITE_SUPPORT_EMAIL as string}</a></>
+            ) : null}
+          </p>
         </div>
       </div>
     </div>

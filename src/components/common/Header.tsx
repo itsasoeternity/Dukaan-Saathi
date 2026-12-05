@@ -1,9 +1,13 @@
 import React from 'react';
-import { Sparkles, Globe, PlayCircle, Store, Settings, MessageCircle, LogOut, Cloud, CloudOff, Loader2 } from 'lucide-react';
+import { Sparkles, Globe, PlayCircle, Store, Settings, MessageCircle, LogOut, Cloud, CloudOff, Loader2, Store as StoreIcon, User as UserIcon } from 'lucide-react';
 import type { SyncStatus } from '../../hooks/useShopSync';
 import { Language, ShopProfile } from '../../types';
 
 interface HeaderProps {
+  space: 'business' | 'self';
+  onSpaceChange: (s: 'business' | 'self') => void;
+  /** bills due soon in the Self space (badge on the switch) */
+  selfDueCount: number;
   mode: 'shop' | 'demo';
   syncStatus: SyncStatus;
   accountEmail?: string;
@@ -19,6 +23,9 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({
+  space,
+  onSpaceChange,
+  selfDueCount,
   mode,
   syncStatus,
   accountEmail,
@@ -88,6 +95,28 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Action Controls */}
         <div className="flex items-center gap-2 flex-shrink-0">
+          {/* Dukaan | Apna: switch between the shop and the owner's own money */}
+          <div className="flex items-center bg-emerald-950/70 p-0.5 rounded-xl border border-emerald-800 text-xs font-black">
+            {([
+              ['business', 'Dukaan', StoreIcon],
+              ['self', 'Apna', UserIcon],
+            ] as const).map(([id, label, Icon]) => (
+              <button
+                key={id}
+                onClick={() => onSpaceChange(id)}
+                className={`relative flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-colors ${
+                  space === id ? (id === 'self' ? 'bg-indigo-500 text-white' : 'bg-[#25D366] text-[#0B3D2E]') : 'text-emerald-200 hover:text-white'
+                }`}
+                aria-pressed={space === id}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+                {id === 'self' && selfDueCount > 0 && space !== 'self' && (
+                  <span className="absolute -top-1.5 -right-1.5 text-[9px] bg-rose-500 text-white rounded-full px-1 leading-4">{selfDueCount}</span>
+                )}
+              </button>
+            ))}
+          </div>
           {onOpenChat && (
             <button onClick={onOpenChat} className="lg:hidden p-1.5 rounded-lg hover:bg-white/10" title="Saathi chat" aria-label="Saathi chat">
               <MessageCircle className="w-5 h-5" />
@@ -114,8 +143,15 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
           )}
 
-          {/* Language Toggle */}
-          <div className="flex items-center bg-emerald-950/70 p-0.5 rounded-lg border border-emerald-800 text-xs">
+          {/* Language: one cycling button on phones, full toggle on bigger screens */}
+          <button
+            onClick={() => onLanguageChange(language === 'hinglish' ? 'hindi' : language === 'hindi' ? 'english' : 'hinglish')}
+            className="sm:hidden px-2 py-1.5 rounded-lg bg-emerald-950/70 border border-emerald-800 text-xs font-bold"
+            aria-label="Bhasha badlein"
+          >
+            {language === 'hinglish' ? 'Hi-En' : language === 'hindi' ? 'हिं' : 'EN'}
+          </button>
+          <div className="hidden sm:flex items-center bg-emerald-950/70 p-0.5 rounded-lg border border-emerald-800 text-xs">
             <Globe className="w-3.5 h-3.5 text-emerald-400 ml-1.5 mr-0.5" />
             <button
               onClick={() => onLanguageChange('hinglish')}

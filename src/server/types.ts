@@ -1,4 +1,4 @@
-import type { Customer, Product, ReminderLog, ReorderItem, ShelfScan, ShopProfile, Transaction } from '../types';
+import type { SelfData, Bill, Campaign, Customer, Product, PurchaseOrder, ReminderLog, ReorderItem, ShelfScan, ShopProfile, Transaction } from '../types';
 
 /** Everything one shop keeps. Synced from the shop's browser; only that shop reads it back. */
 export interface ShopData {
@@ -9,6 +9,11 @@ export interface ShopData {
   catalog: Product[];
   scans: ShelfScan[];
   reorder: ReorderItem[];
+  bills?: Bill[];
+  campaigns?: Campaign[];
+  orders?: PurchaseOrder[];
+  /** Self (personal) space. Private to the owner: never in stats or admin views. */
+  self?: SelfData;
 }
 
 /** Shop-level totals. This is all the admin panel sees: no customer names, phones or per-customer balances. */
@@ -24,6 +29,7 @@ export interface ShopStats {
   reminders_opened: number;
   shelf_scans: number;
   products_low_or_out: number;
+  bills_30d: number;
   last_activity_at: string | null;
 }
 

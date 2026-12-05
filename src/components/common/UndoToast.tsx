@@ -63,7 +63,15 @@ export const UndoToast: React.FC<UndoToastProps> = ({
             </div>
             <div className="min-w-0">
               <p className="text-xs font-semibold text-emerald-100 truncate">
-                {isCredit ? 'Udhaar Entry Saved' : 'Payment Received'}
+                {isCredit
+                  ? 'Udhaar likha gaya'
+                  : transaction.type === 'payment'
+                    ? 'Jama ho gaya'
+                    : transaction.type === 'sale'
+                      ? 'Bikri likhi gayi'
+                      : transaction.book === 'self'
+                        ? 'Apna (Self) kharcha likha'
+                        : 'Dukaan kharcha likha'}
               </p>
               <p className="text-sm font-bold text-white truncate">
                 {customerName}: {formatPaise(transaction.amount_paise)}

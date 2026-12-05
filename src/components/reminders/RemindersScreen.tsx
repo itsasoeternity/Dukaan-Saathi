@@ -12,11 +12,13 @@ import {
   History,
   ShieldCheck,
 } from 'lucide-react';
-import { Customer, Language, ReminderLog, ReminderTone, ShopProfile, Transaction } from '../../types';
+import { Campaign, Customer, Language, ReminderLog, ReminderTone, ShopProfile, Transaction } from '../../types';
+import { WhatsAppBubble } from '../common/WhatsAppText';
+import { CampaignPanel } from './CampaignPanel';
 import { bestReminderDay } from '../../lib/customerInsights';
 import { formatRelativeDate } from '../../utils/formatters';
 import { formatPaise } from '../../lib/money';
-import { buildReminderMessage, createWhatsAppShareUrl, createWhatsAppUrl, isValidUpiId } from '../../lib/reminders';
+import { buildReminderMessage, createWhatsAppShareUrl, createWhatsAppUrl, isValidUpiId, TEMPLATE_PLACEHOLDERS } from '../../lib/reminders';
 import { translations } from '../../utils/translations';
 
 interface RemindersScreenProps {
@@ -26,6 +28,10 @@ interface RemindersScreenProps {
   customerBalances: Map<string, { balance: number; lastTxDate?: string }>;
   reminders: ReminderLog[];
   transactions: Transaction[];
+  campaigns: Campaign[];
+  onSaveCampaign: (c: Pick<Campaign, 'title' | 'message'> & { id?: string }) => void;
+  onMarkCampaignSent: (id: string, customerId: string) => void;
+  onDeleteCampaign: (id: string) => void;
   onUpdateProfile: (p: ShopProfile) => void;
   onLogReminderOpened: (log: Pick<ReminderLog, 'customer_id' | 'text' | 'amount_paise' | 'tone'>) => void;
   onOpenUpiQr: (customerName: string, amountPaise: number) => void;
@@ -38,6 +44,10 @@ export const RemindersScreen: React.FC<RemindersScreenProps> = ({
   customerBalances,
   reminders,
   transactions,
+  campaigns,
+  onSaveCampaign,
+  onMarkCampaignSent,
+  onDeleteCampaign,
   onUpdateProfile,
   onLogReminderOpened,
   onOpenUpiQr,
@@ -83,10 +93,19 @@ export const RemindersScreen: React.FC<RemindersScreenProps> = ({
   const tone = profile.reminder_settings.default_tone;
   const msgLanguage = profile.reminder_settings.language;
   const setTone = (t: ReminderTone) =>
-    onUpdateProfile({ ...profile, reminder_settings: { ...profile.reminder_settings, default_tone: t } });
+    onUpdateProfile({ ...profile, reminder_settings: { ...profile.reminder_settings, default_tone: t, use_custom: false } });
   const setMsgLanguage = (l: Language) =>
     onUpdateProfile({ ...profile, reminder_settings: { ...profile.reminder_settings, language: l } });
   const upiOk = isValidUpiId(profile.upi_id);
+  const useCustom = Boolean(profile.reminder_settings.use_custom && profile.reminder_settings.custom_template?.trim());
+  const [templateDraft, setTemplateDraft] = useState(
+    profile.reminder_settings.custom_template ??
+      '🙏 Namaste ji,\n\n{dukaan} mein aapka {rashi} baaki hai.\n\nYahan se pay karein 👇\n{pay_link}\n\nDhanyavaad!',
+  );
+  const [isEditingTemplate, setIsEditingTemplate] = useState(false);
+  const [view, setView] = useState<'udhaar' | 'campaign'>('udhaar');
+  const setUseCustom = (on: boolean) =>
+    onUpdateProfile({ ...profile, reminder_settings: { ...profile.reminder_settings, use_custom: on, custom_template: templateDraft } });
 
   // Bulk Queue State
   const [bulkQueue, setBulkQueue] = useState<string[]>([]);
@@ -96,7 +115,15 @@ export const RemindersScreen: React.FC<RemindersScreenProps> = ({
 
   // Message contains only the amount, the shop name and the UPI link (DPDP rule in the spec).
   const messageFor = (amountPaise: number) =>
-    buildReminderMessage({ amountPaise, shopName: profile.name, upiId: profile.upi_id, language: msgLanguage, tone });
+    buildReminderMessage({
+      amountPaise,
+      shopName: profile.name,
+      upiId: profile.upi_id,
+      language: msgLanguage,
+      tone,
+      origin: window.location.origin,
+      customTemplate: useCustom ? profile.reminder_settings.custom_template : null,
+    });
   const reminderMessage = activeCustomer ? messageFor(activeCustomer.balance) : '';
 
   /** Number saved with consent: WhatsApp opens straight in the customer's chat. */
@@ -197,6 +224,32 @@ export const RemindersScreen: React.FC<RemindersScreenProps> = ({
         </div>
       )}
 
+      <div className="flex gap-1.5 text-xs">
+        {([
+          ['udhaar', 'Udhaar reminder'],
+          ['campaign', 'Offer / Campaign'],
+        ] as const).map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setView(id)}
+            className={`px-4 py-2 rounded-xl font-bold border ${view === id ? 'bg-[#0B3D2E] text-white border-[#0B3D2E]' : 'bg-white text-gray-600 border-emerald-100'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'campaign' ? (
+        <CampaignPanel
+          profile={profile}
+          customers={customers}
+          campaigns={campaigns}
+          onSave={onSaveCampaign}
+          onMarkSent={onMarkCampaignSent}
+          onDelete={onDeleteCampaign}
+        />
+      ) : (
+      <>
       {/* Main 2-Pane View */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left Pane: Customer Selector List (5 cols) */}
@@ -315,23 +368,61 @@ export const RemindersScreen: React.FC<RemindersScreenProps> = ({
                 </div>
               </div>
 
+              {/* Built-in or own template */}
+              <div className="p-3 rounded-2xl border border-emerald-100 bg-[#F2F8F5] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-xs font-bold text-[#123D31]">
+                    <input type="checkbox" checked={useCustom} onChange={(e) => setUseCustom(e.target.checked)} disabled={!templateDraft.trim()} />
+                    Apna template use karein
+                  </label>
+                  <button onClick={() => setIsEditingTemplate((v) => !v)} className="text-xs font-bold text-[#1F7A5C] hover:underline">
+                    {isEditingTemplate ? 'Band karein' : 'Template likhein / badlein'}
+                  </button>
+                </div>
+                {isEditingTemplate && (
+                  <div className="space-y-2">
+                    <textarea
+                      value={templateDraft}
+                      onChange={(e) => setTemplateDraft(e.target.value)}
+                      rows={6}
+                      className="w-full p-2.5 rounded-xl border border-emerald-200 text-xs font-devanagari"
+                    />
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="text-[#5F7A6E]">Daalein:</span>
+                      {TEMPLATE_PLACEHOLDERS.map((ph) => (
+                        <button key={ph} onClick={() => setTemplateDraft((t) => `${t}${t.endsWith(' ') || !t ? '' : ' '}${ph}`)} className="px-2 py-0.5 rounded-full bg-white border border-emerald-200 font-mono">
+                          {ph}
+                        </button>
+                      ))}
+                      <span className="text-[#5F7A6E]">*bold* ke liye star lagayein</span>
+                    </div>
+                    <button
+                      onClick={() => {
+                        onUpdateProfile({ ...profile, reminder_settings: { ...profile.reminder_settings, custom_template: templateDraft, use_custom: true } });
+                        setIsEditingTemplate(false);
+                      }}
+                      disabled={!templateDraft.trim()}
+                      className="px-4 py-2 rounded-xl bg-[#0B3D2E] text-white text-xs font-bold disabled:opacity-40"
+                    >
+                      Save karke use karein
+                    </button>
+                    <p className="text-[10px] text-gray-500">
+                      Grahak ka naam ya number template mein nahi jaata (privacy). {'{pay_link}'} na ho to link aakhir mein jud jayega.
+                    </p>
+                  </div>
+                )}
+              </div>
+
               {/* Message Preview Box (WhatsApp Style) */}
               <div className="flex-1 flex flex-col">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-bold text-[#5F7A6E]">WhatsApp message preview</span>
                   <span className="text-[10px] text-[#5F7A6E] flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3" /> Sirf rashi, dukaan ka naam aur UPI link
+                    <ShieldCheck className="w-3 h-3" /> Sirf rashi, dukaan ka naam aur pay link
                   </span>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-[#E5DDD5]/50 border border-emerald-100 flex-1 relative min-h-[160px] flex items-center">
-                  <div className="bg-white p-3.5 rounded-2xl rounded-tl-xs shadow-sm text-xs sm:text-sm text-[#123D31] max-w-[90%] leading-relaxed font-devanagari relative">
-                    <p className="whitespace-pre-line">{reminderMessage}</p>
-                    <span className="text-[10px] text-gray-400 block text-right mt-1.5">
-                      {new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
-                    </span>
-                  </div>
-                </div>
+                <WhatsAppBubble text={reminderMessage} />
               </div>
 
               {/* Action Buttons */}
@@ -373,6 +464,9 @@ export const RemindersScreen: React.FC<RemindersScreenProps> = ({
           )}
         </div>
       </div>
+
+      </>
+      )}
 
       {/* Reminder History Log */}
       <div className="bg-white p-5 rounded-3xl shadow-xs border border-emerald-100">

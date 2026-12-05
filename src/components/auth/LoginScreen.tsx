@@ -107,6 +107,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ variant, signupAllowed
               <Sparkles className="w-4 h-4" /> Bina login demo dekhein (data sirf is browser mein)
             </button>
           )}
+          <p className="text-[11px] text-center text-gray-500">
+            Aage badhne par aap hamari <a href="/terms" className="underline">Terms</a> aur{' '}
+            <a href="/privacy" className="underline">Privacy Policy</a> se sehmat hain.
+          </p>
           {variant === 'admin' && (
             <a href="/" className="block text-center text-xs font-bold text-[#1F7A5C] hover:underline">
               ← Dukaan app par jaayein

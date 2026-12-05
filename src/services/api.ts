@@ -14,7 +14,7 @@ import { sanitizeDetections } from '../lib/shelf';
  */
 export function goodEnoughLocally(p: { intent: string; amount_paise: number | null }): boolean {
   if (p.intent === 'unknown') return false;
-  const money = p.intent === 'add_credit' || p.intent === 'add_payment' || p.intent === 'add_sale';
+  const money = p.intent === 'add_credit' || p.intent === 'add_payment' || p.intent === 'add_sale' || p.intent === 'add_expense';
   return !money || p.amount_paise !== null;
 }
 

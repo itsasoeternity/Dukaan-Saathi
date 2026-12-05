@@ -4,7 +4,12 @@
  * All amounts are integer paise.
  */
 
-export type LedgerTxType = 'credit' | 'payment' | 'sale';
+export type LedgerTxType = 'credit' | 'payment' | 'sale' | 'expense' | 'income';
+
+/** The owner's own (Self book) entries never count in the shop's numbers. */
+export function isBusiness(t: { book?: string }): boolean {
+  return t.book !== 'self';
+}
 
 export interface LedgerTx {
   id: string;
@@ -13,6 +18,8 @@ export interface LedgerTx {
   amount_paise: number;
   confirmed_at: string; // ISO date-time
   note?: string;
+  book?: 'business' | 'self';
+  category?: string;
 }
 
 export interface CustomerBalance {
@@ -27,7 +34,7 @@ export function computeBalances(transactions: LedgerTx[], customerIds: string[] 
   for (const id of customerIds) map.set(id, { balance: 0, creditTotal: 0, paymentTotal: 0 });
   const sorted = [...transactions].sort((a, b) => a.confirmed_at.localeCompare(b.confirmed_at));
   for (const tx of sorted) {
-    if (!tx.customer_id || tx.type === 'sale') continue;
+    if (!tx.customer_id || (tx.type !== 'credit' && tx.type !== 'payment') || !isBusiness(tx)) continue;
     const entry = map.get(tx.customer_id) ?? { balance: 0, creditTotal: 0, paymentTotal: 0 };
     if (tx.type === 'credit') {
       entry.balance += tx.amount_paise;
@@ -61,6 +68,8 @@ export interface RangeSummary {
   sales_paise: number; // cash/counter sales recorded as 'sale'
   credit_given_paise: number; // new udhaar
   recovered_paise: number; // payments received against udhaar
+  /** shop expenses (rent, bijli, ...) — business book only */
+  expenses_paise: number;
   transaction_count: number;
 }
 
@@ -74,15 +83,17 @@ export function summarizeRange(transactions: LedgerTx[], from: Date, to: Date): 
     sales_paise: 0,
     credit_given_paise: 0,
     recovered_paise: 0,
+    expenses_paise: 0,
     transaction_count: 0,
   };
   for (const tx of transactions) {
     const t = new Date(tx.confirmed_at).getTime();
-    if (t < fromMs || t >= toMs) continue;
+    if (t < fromMs || t >= toMs || !isBusiness(tx)) continue;
     summary.transaction_count++;
     if (tx.type === 'sale') summary.sales_paise += tx.amount_paise;
     else if (tx.type === 'credit') summary.credit_given_paise += tx.amount_paise;
-    else summary.recovered_paise += tx.amount_paise;
+    else if (tx.type === 'payment') summary.recovered_paise += tx.amount_paise;
+    else if (tx.type === 'expense') summary.expenses_paise += tx.amount_paise;
   }
   return summary;
 }
@@ -119,7 +130,7 @@ export function topCustomersByCredit(transactions: LedgerTx[], from: Date, to: D
   const totals = new Map<string, number>();
   for (const tx of transactions) {
     const t = new Date(tx.confirmed_at).getTime();
-    if (tx.type !== 'credit' || !tx.customer_id || t < from.getTime() || t >= to.getTime()) continue;
+    if (tx.type !== 'credit' || !tx.customer_id || !isBusiness(tx) || t < from.getTime() || t >= to.getTime()) continue;
     totals.set(tx.customer_id, (totals.get(tx.customer_id) ?? 0) + tx.amount_paise);
   }
   return [...totals.entries()]
@@ -137,7 +148,7 @@ export function repaymentSpeedDays(transactions: LedgerTx[]): { overall: number 
   const allDurations: number[] = [];
   const grouped = new Map<string, LedgerTx[]>();
   for (const tx of transactions) {
-    if (!tx.customer_id || tx.type === 'sale') continue;
+    if (!tx.customer_id || (tx.type !== 'credit' && tx.type !== 'payment') || !isBusiness(tx)) continue;
     if (!grouped.has(tx.customer_id)) grouped.set(tx.customer_id, []);
     grouped.get(tx.customer_id)!.push(tx);
   }

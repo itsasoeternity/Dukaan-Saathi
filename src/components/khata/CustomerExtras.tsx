@@ -5,14 +5,14 @@
  *  - Credit limit: the app suggests one from the repayment record; the owner decides.
  */
 import React, { useMemo, useState } from 'react';
-import { Link2, Copy, Check, Send, RefreshCw, Receipt, Gauge, Ban } from 'lucide-react';
+import { Link2, Copy, Check, Send, RefreshCw, Receipt, Gauge, Ban, Megaphone } from 'lucide-react';
 import type { Customer, ShopProfile, Transaction } from '../../types';
 import { formatPaise, paiseToUpiAmount, parseRupeeInput } from '../../lib/money';
 import { newStatementKey, statementUrl } from '../../lib/statement';
 import { buildStatementMessage, createWhatsAppShareUrl, createWhatsAppUrl } from '../../lib/reminders';
 import { suggestCreditLimit } from '../../lib/customerInsights';
 
-type Patch = Partial<Pick<Customer, 'receipts_opt_in' | 'statement_key' | 'credit_limit_paise'>>;
+type Patch = Partial<Pick<Customer, 'receipts_opt_in' | 'statement_key' | 'credit_limit_paise' | 'marketing_opt_in'>>;
 
 interface Props {
   customer: Customer;
@@ -135,6 +135,29 @@ export const CustomerExtras: React.FC<Props> = ({ customer, profile, mode, trans
             <span className="text-[11px] text-gray-500 block">
               {hasPhone
                 ? 'Sirf tab tick karein jab grahak ne receipt lene ki haan kahi ho. Entry save hone par "Receipt bhejein" button aayega; bhejna aap dabayenge.'
+                : 'Pehle grahak ki sehmati se phone number jodein.'}
+            </span>
+          </span>
+        </label>
+      </div>
+
+      {/* Offers / promotions (separate consent) */}
+      <div className={box}>
+        <label className={`flex items-start gap-2 ${hasPhone ? '' : 'opacity-50'}`}>
+          <input
+            type="checkbox"
+            disabled={!hasPhone}
+            checked={Boolean(customer.marketing_opt_in)}
+            onChange={(e) => onPatch({ marketing_opt_in: e.target.checked })}
+            className="mt-0.5"
+          />
+          <span>
+            <span className="font-bold text-[#123D31] flex items-center gap-1">
+              <Megaphone className="w-3.5 h-3.5 text-[#1F7A5C]" /> Offers ke message (campaign)
+            </span>
+            <span className="text-[11px] text-gray-500 block">
+              {hasPhone
+                ? 'Sirf tab tick karein jab grahak ne offers/naye stock ke message lene ki haan kahi ho. "STOP" kahe to hata dein.'
                 : 'Pehle grahak ki sehmati se phone number jodein.'}
             </span>
           </span>

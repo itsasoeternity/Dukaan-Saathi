@@ -162,7 +162,7 @@ export function registerAccountRoutes(app: Express) {
     const data = req.body.data as ShopData;
     // Every record belongs to this shop, whatever the client sent.
     data.profile.id = shop.id;
-    for (const list of [data.customers, data.transactions, data.reminders, data.catalog, data.scans] as Array<Array<{ shop_id: string }>>) {
+    for (const list of [data.customers, data.transactions, data.reminders, data.catalog, data.scans, data.bills ?? []] as Array<Array<{ shop_id: string }>>) {
       for (const item of list) item.shop_id = shop.id;
     }
     const now = new Date().toISOString();
@@ -225,6 +225,38 @@ export function registerAccountRoutes(app: Express) {
       entries: txs.slice(0, 300).map((t) => ({ type: t.type, amount_paise: t.amount_paise, note: t.note, date: t.confirmed_at })),
       total_entries: txs.length,
       generated_at: new Date().toISOString(),
+    });
+  });
+
+  /* ----------------------------- public bill link ----------------------------- */
+
+  // Read-only copy of one bill, for the customer (shared by the owner on WhatsApp). No phone numbers.
+  app.get('/api/bill/:token', async (req: Request, res: Response) => {
+    const parsed = parseStatementToken(req.params.token);
+    const notFound = () => res.status(404).json({ error: 'Yeh bill link band hai ya galat hai.' });
+    if (!parsed) return notFound();
+    const store = await getStore();
+    const shop = await store.getShop(parsed.shopId);
+    if (!shop || shop.status === 'suspended') return notFound();
+    const data = await store.getData(shop.id);
+    const bill = data?.bills?.find((b) => b.id === parsed.customerId);
+    const key = bill?.share_key;
+    if (!data || !bill || bill.cancelled || !key || key.length !== parsed.key.length ||
+        !crypto.timingSafeEqual(Buffer.from(key), Buffer.from(parsed.key))) {
+      return notFound();
+    }
+    const { share_key: _k, shop_id: _s, customer_id: _c, ...publicBill } = bill;
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex');
+    return res.json({
+      shop: {
+        name: shop.name,
+        address: data.profile.address ?? '',
+        phone: data.profile.owner_phone || shop.phone,
+        upi_id: data.profile.upi_id || shop.upi_id,
+        gst: data.profile.gst ?? null,
+      },
+      bill: publicBill,
     });
   });
 

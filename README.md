@@ -36,7 +36,7 @@ recognition transcript is used when the browser has one.
 | --- | --- |
 | `npm run dev` | Express server + Vite dev server |
 | `npm run build` then `npm start` | Production build served by the same server |
-| `npm test` | 70 tests (parser, matching, ledger maths, reminders, receipts, credit limit, reminder day, statement links, shelf rules, migration, login, admin privacy, vendor isolation) |
+| `npm test` | 81 tests (incl. GST maths, pay links, templates, campaigns, Self book, Excel, bill links); (parser, matching, ledger maths, reminders, receipts, credit limit, reminder day, statement links, shelf rules, migration, login, admin privacy, vendor isolation) |
 | `npm run eval` | Parser accuracy on the 50 utterances in `eval/utterances.json` |
 | `npm run eval:voice -- <folder>` | Accuracy on real recordings (see `eval/README.md`) |
 | `npm run lint` | TypeScript check |
@@ -100,13 +100,26 @@ Logic lives in `src/lib/customerInsights.ts`, `src/lib/statement.ts` and `src/li
 
 Limits: offline sync is "last save wins" for the whole khata. If two phones edit the same shop offline at the same time, the later upload replaces the earlier one. One phone per shop is fine.
 
+## Billing, books, campaigns and reports
+
+| Feature | Where | How it works |
+| --- | --- | --- |
+| GST bills + WhatsApp PDF | **Bill** tab; settings in Settings → "Bill aur GST" | GST-registered shops get a **Tax Invoice** (CGST + SGST per rate, HSN, place of supply, amount in words); composition shops a **Bill of Supply**; others a plain **Bill**. Rates can include GST (MRP style) or exclude it. Items come from the catalog (rate, GST %, HSN) or are typed. Payment cash/UPI adds a sale; udhaar adds a credit to the customer's khata. **WhatsApp PDF**: on phones the share sheet attaches the PDF; on desktop WhatsApp opens with a bill link and the PDF downloads. Customers can open `/b/<token>` to view or download the bill. Bills can be cancelled (entry removed, bill kept marked). Intra-state only; confirm rates with a CA. |
+| Business / Self books | **Khata** → Business \| Self | **Self** = the owner's own daily expenses with categories, monthly total, change vs last month and category bars. Never counted in shop numbers, reports or admin totals. **Business → Dukaan kharcha** records shop expenses (rent, bijli, staff...), shown on the dashboard. Voice/text works too: "aaj 200 ka petrol kharcha", "dukaan ka kiraya 8000 kharcha". |
+| Better reminder messages | Reminders | Short lines, bold amount, link on its own line. WhatsApp does not make `upi://` links clickable, so messages now carry an https **pay link** (`/p/<token>`) that opens a page with a UPI button and QR. The token holds only UPI id, shop name and amount. |
+| Own template | Reminders → "Template likhein / badlein" | Placeholders `{rashi}`, `{dukaan}`, `{pay_link}` (no customer name or phone, by design). |
+| Promotion campaigns | Reminders → "Offer / Campaign" | Ready-made offers (tyohar, naya stock, home delivery, weekend sale) or your own. Sent one by one to customers who opted in to offers (Khata → customer → "Offers ke message"), or shared to WhatsApp Status / Broadcast. Every message ends with a "STOP" opt-out line. |
+| Excel report | Khata → "Excel report", Settings | `.xlsx` with Summary, Mahine-war (12 months), Grahak (status colours), Entries, Bills, Dukaan kharcha and optionally Self kharcha. Data bars on amounts give a chart-like view inside Excel; filters and frozen headers. |
+| Reorder and shelf | Stock | Photos are tagged by rack/section and compared with the last photo of the same rack. "Sab khatam/kam items reorder mein" in one tap. Per supplier: "WhatsApp order" marks it ordered; "Saman aa gaya" marks items in stock and moves the order to history; "Dobara order" repeats it. Catalog items can be edited (bill rate, MRP, GST, HSN, reorder size, supplier). |
+| Publish basics | `/privacy`, `/terms`, robots.txt, error screen | Draft privacy policy and terms written from what the app does (get a lawyer to review). Set `VITE_SUPPORT_EMAIL`. Mobile bottom bar: Home, Khata, mic, Bill, Aur (Stock, Reminders, Insights, Chat, Settings). |
+
 ## Before making claims (pitch checklist)
 
 - **Voice accuracy is not measured yet.** The 100% figure is on 50 typed utterances written by the developer. Record 50 real voice notes in noisy shops and run `npm run eval:voice` before saying how well voice works.
 - **Reminders are not automatic.** Every reminder and receipt opens WhatsApp and the owner taps send. Some competitors send automatically. Automatic sending needs the WhatsApp Cloud API and Meta approval, so say "one-tap reminders", not "automatic reminders".
 - **Languages:** Hindi, English and Hinglish only.
 - **Competitor features have not been checked first-hand.** Don't claim to be better than Khatabook or OkCredit on a feature without checking it.
-- **Not built yet (later):** more Indian languages, GST billing, WhatsApp PDF bills, automatic WhatsApp sending.
+- **Not built yet (later):** more Indian languages, inter-state (IGST) bills, e-invoicing / e-way bills, automatic WhatsApp sending.
 
 ## Acceptance criteria
 

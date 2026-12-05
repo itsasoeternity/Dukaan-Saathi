@@ -8,13 +8,17 @@ export function createDistributorOrderText(
   shopName: string,
   items: Array<{ product_name: string; quantity: number; unit: string }>,
 ): string {
-  const dateStr = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
-  const itemsText = items.map((item, i) => `${i + 1}. ${item.product_name}: *${item.quantity} ${item.unit}*`).join('\n');
-  return `*Stock Order (${dateStr})*
-Namaste ${supplierName} ji,
-${shopName} ke liye yeh saman bhejiye:
-
-${itemsText}
-
-Shukriya!`;
+  const dateStr = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  const itemsText = items.map((item, i) => `${i + 1}. ${item.product_name} — *${item.quantity} ${item.unit}*`).join('\n');
+  return [
+    `🛒 *Stock order* — ${dateStr}`,
+    '',
+    `Namaste ${supplierName} ji,`,
+    `*${shopName}* ke liye yeh saman bhejiye:`,
+    '',
+    itemsText,
+    '',
+    `Kul ${items.length} item. Rate aur delivery ka samay bata dijiye.`,
+    'Shukriya! 🙏',
+  ].join('\n');
 }
