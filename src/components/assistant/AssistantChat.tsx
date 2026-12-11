@@ -37,7 +37,10 @@ import { useAudioRecorder } from '../../hooks/useAudioRecorder';
 import { buildReceiptMessage, createWhatsAppUrl } from '../../lib/reminders';
 import { statementUrl } from '../../lib/statement';
 import { useChatHistory } from '../../hooks/useChatHistory';
+import { BUSINESS_CATEGORIES, SELF_CATEGORIES } from '../khata/ExpenseBook';
 import { formatRelativeDate } from '../../utils/formatters';
+import { pick } from '../../lib/i18n';
+import { categoryLabel } from '../../lib/categoryLabels';
 
 interface AssistantChatProps {
   profile: ShopProfile;
@@ -61,13 +64,22 @@ interface Draft {
   newCustomerName: string;
   amountInput: string; // rupees as typed
   note: string;
+  /** expense drafts: shop or the owner's own, and category */
+  book?: 'business' | 'self';
+  category?: string;
 }
+
+/** Entries that are not tied to a customer. */
+const noCustomer = (t: TransactionType) => t === 'sale' || t === 'expense';
 
 const NEW_CUSTOMER = '__new__';
 
 function draftFromParsed(p: AiParsedKhata): Draft {
-  const type: TransactionType = p.intent === 'add_payment' ? 'payment' : p.intent === 'add_sale' ? 'sale' : 'credit';
+  const type: TransactionType =
+    p.intent === 'add_payment' ? 'payment' : p.intent === 'add_sale' ? 'sale' : p.intent === 'add_expense' ? 'expense' : 'credit';
   return {
+    book: p.expense_book,
+    category: p.expense_category,
     type,
     customerId: p.matched_customer_id ?? '',
     newCustomerName: p.matched_customer_id ? '' : p.customer_name,
@@ -91,6 +103,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
   onResetVoiceTrigger,
 }) => {
   const t = translations[language].assistant;
+  const L = (h: string, e: string, hi?: string) => pick(language, h, e, hi);
 
   const makeWelcome = useCallback(
     (): ChatMessage => ({
@@ -149,7 +162,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
   };
 
   const handleParsedResponse = (parsed: AiParsedKhata, entrySource: 'voice' | 'text') => {
-    if (parsed.intent === 'add_credit' || parsed.intent === 'add_payment' || parsed.intent === 'add_sale') {
+    if (parsed.intent === 'add_credit' || parsed.intent === 'add_payment' || parsed.intent === 'add_sale' || parsed.intent === 'add_expense') {
       const id = `card-${Date.now()}`;
       setDrafts((prev) => ({ ...prev, [id]: draftFromParsed(parsed) }));
       setMessages((prev) => [
@@ -186,15 +199,15 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
         .slice(0, 8);
       pushBot(
         pending.length
-          ? `Udhaar baaki:\n${pending.map((x) => `• ${x.c.name}: ${formatPaise(x.bal)}`).join('\n')}`
-          : 'Kisi ka udhaar baaki nahi hai. 🎉',
+          ? `${L('Udhaar baaki', 'Dues pending', 'उधार बाकी')}:\n${pending.map((x) => `• ${x.c.name}: ${formatPaise(x.bal)}`).join('\n')}`
+          : L('Kisi ka udhaar baaki nahi hai. 🎉', 'Nobody owes you anything. 🎉', 'किसी का उधार बाकी नहीं है। 🎉'),
       );
       return;
     }
 
     if (parsed.intent === 'summary') {
       pushBot(
-        `Aaj ka hisaab:\n• Bikri: ${formatPaise(todaySummary.sales_paise)}\n• Naya udhaar: ${formatPaise(todaySummary.credit_given_paise)}\n• Vasooli: ${formatPaise(todaySummary.recovered_paise)}`,
+        `${L('Aaj ka hisaab', "Today's summary", 'आज का हिसाब')}:\n• ${L('Bikri', 'Sales', 'बिक्री')}: ${formatPaise(todaySummary.sales_paise)}\n• ${L('Naya udhaar', 'New credit', 'नया उधार')}: ${formatPaise(todaySummary.credit_given_paise)}\n• ${L('Vasooli', 'Collected', 'वसूली')}: ${formatPaise(todaySummary.recovered_paise)}`,
       );
       return;
     }
@@ -215,7 +228,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
             timestamp: new Date().toISOString(),
             audioBlobUrl: URL.createObjectURL(recording.blob),
             audioDuration: recording.duration,
-            text: recording.transcript ? `🎤 "${recording.transcript}"` : '🎤 Voice note',
+            text: recording.transcript ? `🎤 "${recording.transcript}"` : `🎤 ${L('Voice note', 'Voice note', 'वॉइस नोट')}`,
             status: 'sent',
           },
         ]);
@@ -228,7 +241,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
         });
         handleParsedResponse(parsed, 'voice');
       } catch {
-        pushBot('Awaaz record nahi ho payi. Dobara koshish karein ya type karein.');
+        pushBot(L('Awaaz record nahi ho payi. Dobara koshish karein ya type karein.', 'Could not record audio. Try again or type instead.', 'आवाज़ रिकॉर्ड नहीं हो पाई। दोबारा कोशिश करें या टाइप करें।'));
       } finally {
         setIsProcessing(false);
       }
@@ -237,7 +250,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
         setMicError(null);
         await startRecording();
       } catch {
-        setMicError('Microphone ki permission nahi mili. Browser settings mein allow karein, ya type karein.');
+        setMicError(L('Microphone ki permission nahi mili. Browser settings mein allow karein, ya type karein.', 'Microphone permission was denied. Allow it in browser settings, or type instead.', 'माइक्रोफ़ोन की अनुमति नहीं मिली। ब्राउज़र सेटिंग्स में अनुमति दें, या टाइप करें।'));
       }
     }
   };
@@ -261,10 +274,10 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
   /** Why the card cannot be saved yet (null = ready). */
   const draftProblem = (d: Draft): string | null => {
     const paise = parseRupeeInput(d.amountInput);
-    if (paise === null || paise <= 0) return 'Rashi daaliye';
-    if (d.type !== 'sale') {
-      if (!d.customerId) return 'Grahak chuniye';
-      if (d.customerId === NEW_CUSTOMER && !d.newCustomerName.trim()) return 'Naye grahak ka naam likhiye';
+    if (paise === null || paise <= 0) return L('Rashi daaliye', 'Enter the amount', 'राशि डालिए');
+    if (!noCustomer(d.type)) {
+      if (!d.customerId) return L('Grahak chuniye', 'Choose a customer', 'ग्राहक चुनिए');
+      if (d.customerId === NEW_CUSTOMER && !d.newCustomerName.trim()) return L('Naye grahak ka naam likhiye', 'Type the new customer name', 'नए ग्राहक का नाम लिखिए');
     }
     return null;
   };
@@ -276,38 +289,65 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
     const amount_paise = parseRupeeInput(d.amountInput)!;
 
     let customerId: string | null = null;
-    let name = 'Counter';
-    if (d.type !== 'sale') {
+    let name = L('Counter', 'Counter', 'काउंटर');
+    if (!noCustomer(d.type)) {
       if (d.customerId === NEW_CUSTOMER) {
         // No phone number is stored for customers created by voice, so no consent is needed yet.
-        const created = onAddCustomer({ name: d.newCustomerName.trim(), phone: '', note: 'Voice entry se add kiya', consent_given_at: null });
+        const created = onAddCustomer({ name: d.newCustomerName.trim(), phone: '', note: L('Voice entry se add kiya', 'Added by voice entry', 'वॉइस एंट्री से जोड़ा'), consent_given_at: null });
         customerId = created.id;
         name = created.name;
       } else {
         customerId = d.customerId;
-        name = customerName(customerId) ?? 'Grahak';
+        name = customerName(customerId) ?? L('Grahak', 'Customer', 'ग्राहक');
       }
+    }
+
+    // Accuracy from real use: which fields did the owner have to fix?
+    let parse_fixed: Array<'type' | 'customer' | 'amount'> | undefined;
+    if (msg.parsedKhata) {
+      const orig = draftFromParsed(msg.parsedKhata);
+      parse_fixed = [];
+      if (orig.type !== d.type) parse_fixed.push('type');
+      if (!noCustomer(d.type)) {
+        const custFixed = orig.customerId ? d.customerId !== orig.customerId : d.customerId !== NEW_CUSTOMER;
+        if (custFixed) parse_fixed.push('customer');
+      }
+      if (parseRupeeInput(orig.amountInput) !== amount_paise) parse_fixed.push('amount');
     }
 
     onAddTransaction({
       customer_id: customerId,
       type: d.type,
       amount_paise,
-      note: d.note.trim() || (d.type === 'credit' ? 'Udhaar saman' : d.type === 'payment' ? 'Payment jama' : 'Counter bikri'),
+      ...(parse_fixed ? { parse_fixed } : {}),
+      note: d.note.trim() || (d.type === 'credit' ? L('Udhaar saman', 'Goods on credit', 'उधार सामान') : d.type === 'payment' ? L('Payment jama', 'Payment received', 'भुगतान जमा') : d.type === 'expense' ? categoryLabel(d.category ?? 'Other', language) : L('Counter bikri', 'Counter sale', 'काउंटर बिक्री')),
       source: msg.entrySource ?? 'text',
+      ...(d.type === 'expense' ? { book: d.book ?? 'business', category: d.category ?? 'Other' } : {}),
     });
 
     setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, confirmed: true } : m)));
     setEditingCardId(null);
 
-    if (d.type === 'sale') {
-      pushBot(`✅ ${formatPaise(amount_paise)} aaj ki bikri mein jod diya. Aaj ki kul bikri: ${formatPaise(todaySummary.sales_paise + amount_paise)}.`);
+    if (d.type === 'expense') {
+      pushBot(
+        `✅ ${formatPaise(amount_paise)} ${
+          d.book === 'self'
+            ? L('aapke apne (Self) kharche mein likh diya', 'added to your personal expenses', 'आपके अपने ख़र्चे में लिख दिया')
+            : L('dukaan ke kharche mein likh diya', 'added to shop expenses', 'दुकान के ख़र्चे में लिख दिया')
+        } (${categoryLabel(d.category ?? 'Other', language)}).`,
+      );
+    } else if (d.type === 'sale') {
+      pushBot(
+        `✅ ${formatPaise(amount_paise)} ${L('aaj ki bikri mein jod diya. Aaj ki kul bikri', "added to today's sales. Today's total", 'आज की बिक्री में जोड़ दिया। आज की कुल बिक्री')}: ${formatPaise(todaySummary.sales_paise + amount_paise)}.`,
+      );
     } else {
       const before = customerId ? customerBalances.get(customerId)?.balance ?? 0 : 0;
       const after = d.type === 'credit' ? before + amount_paise : before - amount_paise;
       pushBot(
-        `✅ ${name} ke khate mein ${formatPaise(amount_paise)} ${d.type === 'credit' ? 'udhaar likh diya' : 'jama ho gaya'}. Naya baaki: ${formatPaise(after)}.`,
-        customerId ? { receipt: { customerId, type: d.type, amountPaise: amount_paise, balancePaise: after } } : {},
+        d.type === 'credit'
+          ? L(`✅ ${name} ke khate mein ${formatPaise(amount_paise)} udhaar likh diya. Naya baaki: ${formatPaise(after)}.`, `✅ ${formatPaise(amount_paise)} credit added for ${name}. New balance: ${formatPaise(after)}.`, `✅ ${name} के खाते में ${formatPaise(amount_paise)} उधार लिख दिया। नया बाकी: ${formatPaise(after)}।`)
+          : L(`✅ ${name} ke khate mein ${formatPaise(amount_paise)} jama ho gaya. Naya baaki: ${formatPaise(after)}.`, `✅ ${formatPaise(amount_paise)} payment received from ${name}. New balance: ${formatPaise(after)}.`, `✅ ${name} के खाते में ${formatPaise(amount_paise)} जमा हो गया। नया बाकी: ${formatPaise(after)}।`),
+        customerId && (d.type === 'credit' || d.type === 'payment') ? { receipt: { customerId, type: d.type, amountPaise: amount_paise, balancePaise: after } } : {},
       );
     }
   };
@@ -326,7 +366,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
       const photo = await preparePhoto(file);
       setMessages((prev) => [
         ...prev,
-        { id: `usr-img-${Date.now()}`, sender: 'user', timestamp: new Date().toISOString(), imagePreviewUrl: photo.thumbnail, text: '📸 Shelf photo', status: 'sent' },
+        { id: `usr-img-${Date.now()}`, sender: 'user', timestamp: new Date().toISOString(), imagePreviewUrl: photo.thumbnail, text: `📸 ${L('Shelf photo', 'Shelf photo', 'शेल्फ़ फ़ोटो')}`, status: 'sent' },
       ]);
       const analysis = await analyzeShelfImage({
         imageBase64: photo.upload.split(',')[1],
@@ -347,15 +387,15 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
         });
       }
       const flagged = analysis.products.filter((p) => p.status === 'out' || p.status === 'low');
-      let reply = analysis.overall_notes || 'Photo check ho gayi.';
+      let reply = analysis.overall_notes || L('Photo check ho gayi.', 'Photo checked.', 'फ़ोटो जाँच ली।');
       if (analysis.image_quality_warning) reply = `⚠️ ${analysis.image_quality_warning}\n\n${reply}`;
       if (flagged.length) {
-        reply += `\n\n*Khatam / kam stock:*\n${flagged.map((p) => `• ${p.name}: ${p.status === 'out' ? 'KHATAM' : 'KAM'}`).join('\n')}`;
-        reply += '\n\nReorder list Stock tab mein banayein.';
+        reply += `\n\n*${L('Khatam / kam stock', 'Out / low stock', 'ख़त्म / कम स्टॉक')}:*\n${flagged.map((p) => `• ${p.name}: ${p.status === 'out' ? L('KHATAM', 'OUT', 'ख़त्म') : L('KAM', 'LOW', 'कम')}`).join('\n')}`;
+        reply += `\n\n${L('Reorder list Stock tab mein banayein.', 'Make the reorder list in the Stock tab.', 'रीऑर्डर लिस्ट स्टॉक टैब में बनाएँ।')}`;
       }
       pushBot(reply);
     } catch {
-      pushBot('⚠️ Photo process nahi hui. Dobara koshish karein.');
+      pushBot(L('⚠️ Photo process nahi hui. Dobara koshish karein.', '⚠️ Could not process the photo. Please try again.', '⚠️ फ़ोटो प्रोसेस नहीं हुई। दोबारा कोशिश करें।'));
     } finally {
       setIsProcessing(false);
     }
@@ -370,17 +410,17 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-8.5rem)] lg:h-[calc(100vh-5.5rem)] max-w-4xl mx-auto bg-[#F2F8F5] rounded-3xl overflow-hidden shadow-xs border border-emerald-100 relative">
-      <div className="bg-[#0B3D2E] text-white px-4 py-3 flex items-center justify-between shadow-xs">
+    <div className="flex flex-col h-[calc(100dvh-12rem)] min-h-[460px] lg:h-[calc(100dvh-8rem)] max-w-4xl mx-auto bg-surface-2 rounded-[20px] overflow-hidden shadow-[var(--shadow-card)] border border-line relative">
+      <div className="bg-white text-ink px-4 py-3 flex items-center justify-between border-b border-line">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-[#25D366] text-[#0B3D2E] flex items-center justify-center font-black">
+          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-brand-900 to-brand text-white flex items-center justify-center shadow-sm">
             <Sparkles className="w-5 h-5 fill-current" />
           </div>
           <div>
             <h3 className="font-extrabold text-sm tracking-tight">{t.title}</h3>
-            <div className="flex items-center gap-1.5 text-[11px] text-emerald-200">
-              <span className="w-2 h-2 rounded-full bg-[#25D366]" />
-              <span>WhatsApp-style simulation • voice, text & photo</span>
+            <div className="flex items-center gap-1.5 text-[11px] text-muted">
+              <span className="w-2 h-2 rounded-full bg-brand-400" />
+              <span>{L('AI · awaaz, text aur photo', 'AI · voice, text & photo', 'AI · आवाज़, टेक्स्ट और फ़ोटो')}</span>
             </div>
           </div>
         </div>
@@ -391,21 +431,21 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
               setEditingCardId(null);
               setIsHistoryOpen(false);
             }}
-            className="p-2 rounded-full hover:bg-white/10 text-emerald-100"
-            title="Naya chat"
-            aria-label="Naya chat"
+            className="ds-icon-btn"
+            title={L('Naya chat', 'New chat', 'नया चैट')}
+            aria-label={L('Naya chat', 'New chat', 'नया चैट')}
           >
             <SquarePen className="w-5 h-5" />
           </button>
           <button
             onClick={() => setIsHistoryOpen((v) => !v)}
-            className={`p-2 rounded-full hover:bg-white/10 text-emerald-100 ${isHistoryOpen ? 'bg-white/15' : ''}`}
-            title="Purane chat"
-            aria-label="Purane chat"
+            className={`ds-icon-btn ${isHistoryOpen ? 'bg-brand-50 text-brand-900' : ''}`}
+            title={L('Purane chat', 'Past chats', 'पुराने चैट')}
+            aria-label={L('Purane chat', 'Past chats', 'पुराने चैट')}
           >
             <History className="w-5 h-5" />
           </button>
-          <button onClick={() => fileInputRef.current?.click()} className="p-2 rounded-full hover:bg-white/10 text-emerald-100" title="Shelf photo bhejein">
+          <button onClick={() => fileInputRef.current?.click()} className="ds-icon-btn" title={L('Shelf photo bhejein', 'Send shelf photo', 'शेल्फ़ फ़ोटो भेजें')}>
             <Camera className="w-5 h-5" />
           </button>
         </div>
@@ -414,18 +454,18 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
 
       {isHistoryOpen && (
         <div className="absolute inset-x-0 top-[64px] bottom-0 z-20 flex">
-          <div className="w-full sm:w-80 bg-white border-r border-emerald-100 shadow-xl flex flex-col">
-            <div className="p-3 border-b border-emerald-50 flex items-center justify-between">
-              <span className="text-xs font-extrabold text-[#0B3D2E] uppercase tracking-wider">Purane chat</span>
+          <div className="w-full sm:w-80 bg-white border-r border-line shadow-xl flex flex-col">
+            <div className="p-3 border-b border-line flex items-center justify-between">
+              <span className="text-xs font-extrabold text-brand-900 uppercase tracking-wider">{L('Purane chat', 'Past chats', 'पुराने चैट')}</span>
               <button
                 onClick={() => {
                   newChat();
                   setEditingCardId(null);
                   setIsHistoryOpen(false);
                 }}
-                className="text-xs font-bold text-[#1F7A5C] flex items-center gap-1 hover:underline"
+                className="text-xs font-bold text-brand flex items-center gap-1 hover:underline"
               >
-                <SquarePen className="w-3.5 h-3.5" /> Naya chat
+                <SquarePen className="w-3.5 h-3.5" /> {L('Naya chat', 'New chat', 'नया चैट')}
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-2 space-y-1">
@@ -435,7 +475,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
                   <div
                     key={c.id}
                     className={`group flex items-center gap-2 p-2.5 rounded-xl cursor-pointer ${
-                      c.id === activeId ? 'bg-[#DDF3E7]' : 'hover:bg-gray-50'
+                      c.id === activeId ? 'bg-brand-50' : 'hover:bg-gray-50'
                     }`}
                     onClick={() => {
                       openChat(c.id);
@@ -444,18 +484,18 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
                     }}
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-bold text-[#123D31] truncate">{c.title}</p>
-                      <p className="text-[10px] text-[#5F7A6E]">
+                      <p className="text-xs font-bold text-ink truncate">{c.title}</p>
+                      <p className="text-[10px] text-muted">
                         {formatRelativeDate(c.updated_at, language)} • {c.messages.filter((m) => m.sender === 'user').length} message
                       </p>
                     </div>
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (confirm('Yeh chat delete karein? (Khate ki entries delete nahi hongi)')) deleteChat(c.id);
+                        if (confirm(L('Yeh chat delete karein? (Khate ki entries delete nahi hongi)', 'Delete this chat? (Khata entries stay.)', 'यह चैट डिलीट करें? (खाते की एंट्री डिलीट नहीं होंगी)'))) deleteChat(c.id);
                       }}
                       className="p-1 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50"
-                      title="Chat delete karein"
+                      title={L('Chat delete karein', 'Delete chat', 'चैट डिलीट करें')}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -463,7 +503,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
                 ))}
             </div>
             <p className="p-3 text-[10px] text-gray-400 border-t border-gray-100">
-              Chat sirf is phone/browser mein save hote hain. Logout par mit jaate hain.
+              {L('Chat sirf is phone/browser mein save hote hain. Logout par mit jaate hain.', 'Chats are saved only on this phone/browser and are cleared on logout.', 'चैट सिर्फ़ इस फ़ोन/ब्राउज़र में सेव होते हैं। लॉगआउट पर मिट जाते हैं।')}
             </p>
           </div>
           <div className="flex-1 bg-black/20 hidden sm:block" onClick={() => setIsHistoryOpen(false)} />
@@ -481,73 +521,101 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
             <div key={msg.id} className={`flex flex-col ${isUser ? 'items-end ml-auto' : 'items-start mr-auto'} max-w-[88%] sm:max-w-[78%]`}>
               <div
                 className={`p-3.5 rounded-2xl shadow-xs text-xs sm:text-sm leading-relaxed ${
-                  isUser ? 'bg-[#DDF3E7] text-[#0B3D2E] rounded-tr-xs border border-emerald-200' : 'bg-white text-[#123D31] rounded-tl-xs border border-emerald-100'
+                  isUser ? 'bg-brand-50 text-brand-900 rounded-tr-xs border border-line-strong' : 'bg-white text-ink rounded-tl-xs border border-line'
                 }`}
               >
                 {msg.audioBlobUrl && (
-                  <div className="flex items-center gap-2 mb-2 p-2 rounded-xl bg-white/60 border border-emerald-200">
-                    <Volume2 className="w-4 h-4 text-[#1F7A5C]" />
+                  <div className="flex items-center gap-2 mb-2 p-2 rounded-xl bg-white/60 border border-line-strong">
+                    <Volume2 className="w-4 h-4 text-brand" />
                     <audio src={msg.audioBlobUrl} controls className="h-7 w-48 max-w-full" />
                   </div>
                 )}
                 {msg.imagePreviewUrl && (
-                  <img src={msg.imagePreviewUrl} alt="Shelf photo" className="w-56 h-40 object-cover rounded-xl mb-2 border border-emerald-200" />
+                  <img src={msg.imagePreviewUrl} alt={L('Shelf photo', 'Shelf photo', 'शेल्फ़ फ़ोटो')} className="w-56 h-40 object-cover rounded-xl mb-2 border border-line-strong" />
                 )}
                 {msg.text && <p className="whitespace-pre-line font-medium font-devanagari">{msg.text}</p>}
 
                 {parsed && draft && !msg.confirmed && !msg.cancelled && (
-                  <div className="mt-3 p-3.5 rounded-2xl bg-[#F2F8F5] border-2 border-[#25D366]/40 text-xs text-[#123D31]">
+                  <div className="mt-3 p-3.5 rounded-2xl bg-canvas border-2 border-wa/40 text-xs text-ink">
                     <div className="flex items-center justify-between mb-2">
-                      <span className="font-extrabold text-[#0B3D2E] uppercase tracking-wider text-[10px] flex items-center gap-1">
-                        <Sparkles className="w-3.5 h-3.5 text-[#25D366]" /> Sahi hai?
+                      <span className="font-extrabold text-brand-900 uppercase tracking-wider text-[10px] flex items-center gap-1">
+                        <Sparkles className="w-3.5 h-3.5 text-wa" /> {L('Sahi hai?', 'Is this right?', 'सही है?')}
                       </span>
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${parsed.confidence >= 0.85 ? 'bg-[#0B3D2E] text-white' : 'bg-amber-200 text-amber-900'}`}>
-                        {parsed.confidence >= 0.85 ? 'Pakka match' : 'Check karein'}
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${parsed.confidence >= 0.85 ? 'bg-brand-900 text-white' : 'bg-amber-200 text-amber-900'}`}>
+                        {parsed.confidence >= 0.85 ? L('Pakka match', 'Sure match', 'पक्का मिलान') : L('Check karein', 'Please check', 'जाँच करें')}
                       </span>
                     </div>
                     {parsed.transcript && (
-                      <p className="text-[10px] text-[#5F7A6E] italic mb-2">Suna: "{parsed.transcript}"</p>
+                      <p className="text-[10px] text-muted italic mb-2">{L('Suna', 'Heard', 'सुना')}: "{parsed.transcript}"</p>
                     )}
 
                     {isEditing ? (
                       <div className="space-y-2">
                         <div>
-                          <label className="text-[10px] font-bold text-gray-600">Type</label>
+                          <label className="text-[10px] font-bold text-gray-600">{L('Prakar', 'Type', 'प्रकार')}</label>
                           <select
                             value={draft.type}
                             onChange={(e) => updateDraft(msg.id, { type: e.target.value as TransactionType })}
-                            className="w-full p-1.5 rounded-lg border border-emerald-200 bg-white text-xs"
+                            className="w-full p-1.5 rounded-lg border border-line-strong bg-white text-xs"
                           >
-                            <option value="credit">Udhaar diya (+ baaki)</option>
-                            <option value="payment">Jama / payment mila (− baaki)</option>
-                            <option value="sale">Counter bikri (grahak nahi)</option>
+                            <option value="credit">{L('Udhaar diya (+ baaki)', 'Credit given (+ due)', 'उधार दिया (+ बाकी)')}</option>
+                            <option value="payment">{L('Jama / payment mila (− baaki)', 'Payment received (− due)', 'जमा / पेमेंट मिला (− बाकी)')}</option>
+                            <option value="sale">{L('Counter bikri (grahak nahi)', 'Counter sale (no customer)', 'काउंटर बिक्री (ग्राहक नहीं)')}</option>
+                            <option value="expense">{L('Kharcha', 'Expense', 'ख़र्चा')}</option>
                           </select>
                         </div>
-                        {draft.type !== 'sale' && (
+                        {draft.type === 'expense' && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="text-[10px] font-bold text-gray-600">{L('Kiska kharcha', 'Whose expense', 'किसका ख़र्चा')}</label>
+                              <select
+                                value={draft.book ?? 'business'}
+                                onChange={(e) => updateDraft(msg.id, { book: e.target.value as 'business' | 'self', category: undefined })}
+                                className="w-full p-1.5 rounded-lg border border-line-strong bg-white text-xs"
+                              >
+                                <option value="business">{L('Business', 'Business', 'बिज़नेस')}</option>
+                                <option value="self">{L('Apna', 'Personal', 'अपना')}</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-bold text-gray-600">{L('Category', 'Category', 'श्रेणी')}</label>
+                              <select
+                                value={draft.category ?? 'Other'}
+                                onChange={(e) => updateDraft(msg.id, { category: e.target.value })}
+                                className="w-full p-1.5 rounded-lg border border-line-strong bg-white text-xs"
+                              >
+                                {(draft.book === 'self' ? SELF_CATEGORIES : BUSINESS_CATEGORIES).map((c) => (
+                                  <option key={c} value={c}>{categoryLabel(c, language)}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                        )}
+                        {!noCustomer(draft.type) && (
                           <div>
-                            <label className="text-[10px] font-bold text-gray-600">Grahak</label>
+                            <label className="text-[10px] font-bold text-gray-600">{L('Grahak', 'Customer', 'ग्राहक')}</label>
                             {(() => {
                               const { suggested, rest } = sortedCustomerOptions(parsed);
                               return (
                                 <select
                                   value={draft.customerId}
                                   onChange={(e) => updateDraft(msg.id, { customerId: e.target.value })}
-                                  className="w-full p-1.5 rounded-lg border border-emerald-200 bg-white text-xs font-bold"
+                                  className="w-full p-1.5 rounded-lg border border-line-strong bg-white text-xs font-bold"
                                 >
-                                  <option value="">— Grahak chuniye —</option>
+                                  <option value="">— {L('Grahak chuniye', 'Choose customer', 'ग्राहक चुनिए')} —</option>
                                   {suggested.length > 0 && (
-                                    <optgroup label="Milte-julte naam">
+                                    <optgroup label={L('Milte-julte naam', 'Similar names', 'मिलते-जुलते नाम')}>
                                       {suggested.map((c) => (
                                         <option key={c.id} value={c.id}>{customerLabel(c)}</option>
                                       ))}
                                     </optgroup>
                                   )}
-                                  <optgroup label="Sabhi grahak">
+                                  <optgroup label={L('Sabhi grahak', 'All customers', 'सभी ग्राहक')}>
                                     {rest.map((c) => (
                                       <option key={c.id} value={c.id}>{customerLabel(c)}</option>
                                     ))}
                                   </optgroup>
-                                  <option value={NEW_CUSTOMER}>+ Naya grahak banayein</option>
+                                  <option value={NEW_CUSTOMER}>+ {L('Naya grahak banayein', 'Add new customer', 'नया ग्राहक बनाएँ')}</option>
                                 </select>
                               );
                             })()}
@@ -556,67 +624,67 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
                                 type="text"
                                 value={draft.newCustomerName}
                                 onChange={(e) => updateDraft(msg.id, { newCustomerName: e.target.value })}
-                                placeholder="Naye grahak ka naam"
-                                className="w-full mt-1 p-1.5 rounded-lg border border-emerald-200 bg-white text-xs font-bold"
+                                placeholder={L('Naye grahak ka naam', 'New customer name', 'नए ग्राहक का नाम')}
+                                className="w-full mt-1 p-1.5 rounded-lg border border-line-strong bg-white text-xs font-bold"
                               />
                             )}
                           </div>
                         )}
                         <div>
-                          <label className="text-[10px] font-bold text-gray-600">Rashi (₹)</label>
+                          <label className="text-[10px] font-bold text-gray-600">{L('Rashi', 'Amount', 'राशि')} (₹)</label>
                           <input
                             type="text"
                             inputMode="decimal"
                             value={draft.amountInput}
                             onChange={(e) => updateDraft(msg.id, { amountInput: e.target.value })}
-                            className="w-full p-1.5 rounded-lg border border-emerald-200 bg-white text-xs font-bold"
+                            className="w-full p-1.5 rounded-lg border border-line-strong bg-white text-xs font-bold"
                           />
                         </div>
                         <div>
-                          <label className="text-[10px] font-bold text-gray-600">Saman / note</label>
+                          <label className="text-[10px] font-bold text-gray-600">{L('Saman / note', 'Items / note', 'सामान / नोट')}</label>
                           <input
                             type="text"
                             value={draft.note}
                             onChange={(e) => updateDraft(msg.id, { note: e.target.value })}
-                            className="w-full p-1.5 rounded-lg border border-emerald-200 bg-white text-xs"
+                            className="w-full p-1.5 rounded-lg border border-line-strong bg-white text-xs"
                           />
                         </div>
                         <button
                           onClick={() => setEditingCardId(null)}
                           disabled={Boolean(problem)}
-                          className="w-full py-1.5 bg-[#0B3D2E] text-white font-bold rounded-lg text-xs disabled:opacity-40"
+                          className="w-full py-1.5 bg-brand-900 text-white font-bold rounded-lg text-xs disabled:opacity-40"
                         >
-                          {problem ?? 'Badlav dekhein'}
+                          {problem ?? L('Badlav dekhein', 'Review changes', 'बदलाव देखें')}
                         </button>
                       </div>
                     ) : (
                       <>
                         <div className="space-y-1.5 my-2">
-                          {draft.type !== 'sale' && (
+                          {!noCustomer(draft.type) && (
                             <div className="flex justify-between items-center gap-2">
-                              <span className="text-[#5F7A6E]">Grahak:</span>
-                              <span className="font-extrabold text-[#0B3D2E] text-right">
+                              <span className="text-muted">{L('Grahak', 'Customer', 'ग्राहक')}:</span>
+                              <span className="font-extrabold text-brand-900 text-right">
                                 {draft.customerId === NEW_CUSTOMER
-                                  ? `${draft.newCustomerName} (naya)`
-                                  : customerName(draft.customerId) ?? <span className="text-rose-600">Chuna nahi gaya</span>}
+                                  ? `${draft.newCustomerName} (${L('naya', 'new', 'नया')})`
+                                  : customerName(draft.customerId) ?? <span className="text-rose-600">{L('Chuna nahi gaya', 'Not chosen', 'चुना नहीं गया')}</span>}
                               </span>
                             </div>
                           )}
                           <div className="flex justify-between items-center">
-                            <span className="text-[#5F7A6E]">Rashi:</span>
+                            <span className="text-muted">{L('Rashi', 'Amount', 'राशि')}:</span>
                             <span className={`font-black text-sm ${draft.type === 'credit' ? 'text-rose-600' : 'text-emerald-700'}`}>
                               {parseRupeeInput(draft.amountInput) !== null ? formatPaise(parseRupeeInput(draft.amountInput)) : '—'}
                             </span>
                           </div>
                           <div className="flex justify-between items-center">
-                            <span className="text-[#5F7A6E]">Type:</span>
+                            <span className="text-muted">{L('Prakar', 'Type', 'प्रकार')}:</span>
                             <span className="font-bold">
-                              {draft.type === 'payment' ? 'Jama (payment)' : draft.type === 'sale' ? 'Counter bikri' : 'Udhaar (credit)'}
+                              {draft.type === 'payment' ? L('Jama (payment)', 'Payment', 'जमा') : draft.type === 'sale' ? L('Counter bikri', 'Counter sale', 'काउंटर बिक्री') : draft.type === 'expense' ? `${L('Kharcha', 'Expense', 'ख़र्चा')} • ${draft.book === 'self' ? L('Apna', 'Personal', 'अपना') : L('Business', 'Business', 'बिज़नेस')} • ${categoryLabel(draft.category ?? 'Other', language)}` : L('Udhaar (credit)', 'Credit', 'उधार')}
                             </span>
                           </div>
                           {draft.note && (
                             <div className="flex justify-between items-center gap-2">
-                              <span className="text-[#5F7A6E]">Saman:</span>
+                              <span className="text-muted">{L('Saman', 'Items', 'सामान')}:</span>
                               <span className="italic text-right">{draft.note}</span>
                             </div>
                           )}
@@ -627,27 +695,27 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
                           const bal = cust ? customerBalances.get(cust.id)?.balance ?? 0 : 0;
                           return cust?.credit_limit_paise && amt > 0 && bal + amt > cust.credit_limit_paise ? (
                             <p className="text-[11px] font-bold text-amber-800 mb-2">
-                              ⚠️ Iske baad baaki {formatPaise(bal + amt)} hoga — aapki seema {formatPaise(cust.credit_limit_paise)} se zyada.
+                              ⚠️ {L(`Iske baad baaki ${formatPaise(bal + amt)} hoga — aapki seema ${formatPaise(cust.credit_limit_paise)} se zyada.`, `Balance will be ${formatPaise(bal + amt)} — above your limit of ${formatPaise(cust.credit_limit_paise)}.`, `इसके बाद बाकी ${formatPaise(bal + amt)} होगा — आपकी सीमा ${formatPaise(cust.credit_limit_paise)} से ज़्यादा।`)}
                             </p>
                           ) : null;
                         })()}
                         {problem && (
                           <p className="flex items-center gap-1 text-[11px] font-bold text-amber-800 mb-2">
-                            <AlertTriangle className="w-3.5 h-3.5" /> {problem} — "Badlo" dabayein
+                            <AlertTriangle className="w-3.5 h-3.5" /> {problem} — {L('"Badlo" dabayein', 'tap "Edit"', '"बदलो" दबाएँ')}
                           </p>
                         )}
-                        <div className="flex items-center gap-2 pt-2 border-t border-emerald-200/60">
+                        <div className="flex items-center gap-2 pt-2 border-t border-line-strong/60">
                           <button
                             onClick={() => handleConfirmSave(msg)}
                             disabled={Boolean(problem)}
-                            className="flex-1 py-2 px-3 rounded-xl bg-[#25D366] hover:bg-[#20ba59] text-[#0B3D2E] font-extrabold text-xs flex items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
+                            className="flex-1 py-2 px-3 rounded-xl bg-wa hover:bg-wa-dark text-brand-900 font-extrabold text-xs flex items-center justify-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             <Check className="w-4 h-4 stroke-[3]" />
                             <span>{t.btnConfirm}</span>
                           </button>
                           <button
                             onClick={() => setEditingCardId(msg.id)}
-                            className="py-2 px-3 rounded-xl bg-white hover:bg-emerald-50 text-[#1F7A5C] font-bold text-xs flex items-center gap-1 border border-emerald-200"
+                            className="py-2 px-3 rounded-xl bg-white hover:bg-emerald-50 text-brand font-bold text-xs flex items-center gap-1 border border-line-strong"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
                             <span>{t.btnEdit}</span>
@@ -655,7 +723,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
                           <button
                             onClick={() => handleCancelCard(msg.id)}
                             className="py-2 px-2.5 rounded-xl bg-white hover:bg-rose-50 text-rose-600 font-bold text-xs border border-rose-200"
-                            title="Cancel"
+                            title={L('Cancel', 'Cancel', 'रद्द')}
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -667,7 +735,7 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
 
                 {msg.confirmed && (
                   <div className="mt-2 text-[10px] font-bold text-emerald-800 bg-emerald-100/70 px-2.5 py-1 rounded-lg inline-flex items-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Khate mein save ho gaya
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> {L('Khate mein save ho gaya', 'Saved to the ledger', 'खाते में सेव हो गया')}
                   </div>
                 )}
                 {msg.receipt && (() => {
@@ -690,19 +758,19 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
                         if (url) window.open(url, '_blank', 'noopener');
                         setMessages((prev) => prev.map((m) => (m.id === msg.id && m.receipt ? { ...m, receipt: { ...m.receipt, sent: true } } : m)));
                       }}
-                      className="mt-2 px-3 py-1.5 rounded-lg bg-[#25D366] text-[#0B3D2E] text-[11px] font-bold disabled:opacity-50"
+                      className="mt-2 px-3 py-1.5 rounded-lg bg-wa text-brand-900 text-[11px] font-bold disabled:opacity-50"
                     >
-                      {r.sent ? 'Receipt WhatsApp mein khola ✓' : '🧾 Receipt bhejein (WhatsApp)'}
+                      {r.sent ? L('Receipt WhatsApp mein khola ✓', 'Receipt opened in WhatsApp ✓', 'रसीद WhatsApp में खोली ✓') : L('🧾 Receipt bhejein (WhatsApp)', '🧾 Send receipt (WhatsApp)', '🧾 रसीद भेजें (WhatsApp)')}
                     </button>
                   );
                 })()}
                 {msg.cancelled && (
                   <div className="mt-2 text-[10px] font-bold text-gray-500 bg-gray-100 px-2.5 py-1 rounded-lg inline-flex items-center gap-1">
-                    <X className="w-3.5 h-3.5" /> Cancel kiya — kuch save nahi hua
+                    <X className="w-3.5 h-3.5" /> {L('Cancel kiya — kuch save nahi hua', 'Cancelled — nothing was saved', 'रद्द किया — कुछ सेव नहीं हुआ')}
                   </div>
                 )}
               </div>
-              <div className="flex items-center gap-1 mt-1 px-1 text-[10px] text-[#5F7A6E]">
+              <div className="flex items-center gap-1 mt-1 px-1 text-[10px] text-muted">
                 <span>{formatTime(msg.timestamp)}</span>
                 {isUser && <CheckCheck className="w-3.5 h-3.5 text-emerald-600" />}
               </div>
@@ -711,8 +779,8 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
         })}
 
         {isProcessing && (
-          <div className="flex items-center gap-2 p-3 bg-white rounded-2xl w-fit shadow-xs border border-emerald-100 text-xs text-[#1F7A5C] font-semibold animate-pulse">
-            <Sparkles className="w-4 h-4 animate-spin text-[#25D366]" />
+          <div className="ds-card flex items-center gap-2 p-3 w-fit text-xs text-brand font-semibold animate-pulse">
+            <Sparkles className="w-4 h-4 animate-spin text-wa" />
             <span>{t.processing}</span>
           </div>
         )}
@@ -720,12 +788,12 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
         <div ref={messagesEndRef} />
       </div>
 
-      <div className="px-3 py-2 bg-white border-t border-emerald-50 flex gap-1.5 overflow-x-auto no-scrollbar">
+      <div className="px-3 py-2 bg-white border-t border-line flex gap-1.5 overflow-x-auto no-scrollbar">
         {t.chips.map((chip, idx) => (
           <button
             key={idx}
             onClick={() => handleSendText(chip)}
-            className="whitespace-nowrap px-3 py-1.5 rounded-full bg-[#DDF3E7] hover:bg-[#c6ebd6] text-[#0B3D2E] text-xs font-semibold border border-emerald-200/80 shrink-0"
+            className="whitespace-nowrap px-3 py-1.5 rounded-full bg-brand-50 hover:bg-brand-100 text-brand-900 text-xs font-semibold border border-line-strong/80 shrink-0"
           >
             {chip}
           </button>
@@ -733,10 +801,10 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
       </div>
 
       {isRecording && (
-        <div className="absolute inset-0 bg-[#0B3D2E]/90 backdrop-blur-md z-30 flex flex-col items-center justify-center p-6 text-white">
+        <div className="absolute inset-0 bg-brand-900/90 backdrop-blur-md z-30 flex flex-col items-center justify-center p-6 text-white">
           <div className="relative mb-6">
-            <div className="w-24 h-24 rounded-full bg-[#25D366]/20 animate-ping absolute inset-0" />
-            <div className="w-24 h-24 rounded-full bg-gradient-to-tr from-[#25D366] to-[#1F7A5C] flex items-center justify-center shadow-2xl relative z-10">
+            <div className="w-24 h-24 rounded-full bg-wa/20 animate-ping absolute inset-0" />
+            <div className="w-24 h-24 rounded-full bg-gradient-to-tr from-wa to-brand flex items-center justify-center shadow-2xl relative z-10">
               <Mic className="w-12 h-12 animate-pulse" />
             </div>
           </div>
@@ -746,31 +814,31 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
           </p>
           <div className="flex items-center gap-1.5 h-12 mb-6">
             {audioLevels.map((lvl, i) => (
-              <div key={i} className="w-2 bg-[#25D366] rounded-full transition-all duration-75" style={{ height: `${Math.max(12, lvl)}%` }} />
+              <div key={i} className="w-2 bg-wa rounded-full transition-all duration-75" style={{ height: `${Math.max(12, lvl)}%` }} />
             ))}
           </div>
           {speechTranscript && (
             <div className="p-3 rounded-2xl bg-white/10 border border-white/20 text-xs max-w-xs text-center mb-6">
-              <span className="text-[#F5A623] font-bold block mb-1">Maine suna:</span>
+              <span className="text-amber font-bold block mb-1">{L('Maine suna', 'I heard', 'मैंने सुना')}:</span>
               <p className="italic">"{speechTranscript}"</p>
             </div>
           )}
           <div className="flex items-center gap-4">
             <button onClick={cancelRecording} className="px-5 py-2.5 rounded-full bg-white/10 hover:bg-white/20 font-bold text-xs flex items-center gap-1.5">
-              <X className="w-4 h-4" /> Cancel
+              <X className="w-4 h-4" /> {L('Cancel', 'Cancel', 'रद्द करें')}
             </button>
             <button
               onClick={handleToggleRecording}
-              className="px-6 py-2.5 rounded-full bg-[#25D366] hover:bg-[#20ba59] text-[#0B3D2E] font-black text-xs flex items-center gap-2 shadow-lg"
+              className="px-6 py-2.5 rounded-full bg-wa hover:bg-wa-dark text-brand-900 font-black text-xs flex items-center gap-2 shadow-lg"
             >
-              <StopCircle className="w-4 h-4" /> Ho gaya
+              <StopCircle className="w-4 h-4" /> {L('Ho gaya', 'Done', 'हो गया')}
             </button>
           </div>
         </div>
       )}
 
-      <div className="p-2.5 bg-white border-t border-emerald-100 flex items-center gap-2">
-        <button onClick={() => fileInputRef.current?.click()} className="p-2 rounded-xl text-emerald-800 hover:bg-emerald-50" title="Shelf photo">
+      <div className="p-2.5 bg-white border-t border-line flex items-center gap-2">
+        <button onClick={() => fileInputRef.current?.click()} className="p-2 rounded-xl text-emerald-800 hover:bg-emerald-50" title={L('Shelf photo', 'Shelf photo', 'शेल्फ़ फ़ोटो')}>
           <Camera className="w-5 h-5" />
         </button>
         <input
@@ -779,23 +847,23 @@ export const AssistantChat: React.FC<AssistantChatProps> = ({
           onChange={(e) => setInputText(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && handleSendText()}
           placeholder={t.placeholder}
-          className="flex-1 px-3.5 py-2.5 rounded-2xl bg-[#F2F8F5] border border-emerald-200/80 focus:outline-none focus:ring-2 focus:ring-[#25D366] text-xs sm:text-sm text-[#123D31]"
+          className="flex-1 px-3.5 py-2.5 rounded-2xl bg-canvas border border-line-strong/80 focus:outline-none focus:ring-2 focus:ring-wa text-xs sm:text-sm text-ink"
         />
         {inputText.trim() ? (
           <button
             onClick={() => handleSendText()}
             disabled={isProcessing}
-            className="w-10 h-10 rounded-full bg-[#25D366] text-[#0B3D2E] flex items-center justify-center hover:bg-[#20ba59]"
+            className="w-10 h-10 rounded-full bg-wa text-brand-900 flex items-center justify-center hover:bg-wa-dark"
           >
-            <Send className="w-4 h-4 fill-[#0B3D2E]" />
+            <Send className="w-4 h-4 fill-brand-900" />
           </button>
         ) : (
           <button
             onClick={handleToggleRecording}
-            className="w-10 h-10 rounded-full bg-[#0B3D2E] text-white flex items-center justify-center hover:bg-[#124b39]"
-            title="Bolne ke liye dabayein"
+            className="w-10 h-10 rounded-full bg-brand-900 text-white flex items-center justify-center hover:bg-brand-800"
+            title={L('Bolne ke liye dabayein', 'Tap to speak', 'बोलने के लिए दबाएँ')}
           >
-            <Mic className="w-5 h-5 text-[#25D366]" />
+            <Mic className="w-5 h-5 text-wa" />
           </button>
         )}
       </div>

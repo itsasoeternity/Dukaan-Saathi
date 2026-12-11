@@ -1,12 +1,12 @@
 {
   "name": "Dukaan Saathi",
   "short_name": "Dukaan Saathi",
-  "description": "Voice khata, UPI reminders and shelf scanner for kirana shops",
+  "description": "Voice khata, UPI reminders and shelf scanner for every small business",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#F2F8F5",
-  "theme_color": "#0B3D2E",
+  "background_color": "#F5F7F6",
+  "theme_color": "#064E3B",
   "icons": [
     { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
   ]

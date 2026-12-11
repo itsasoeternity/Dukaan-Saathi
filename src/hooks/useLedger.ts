@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
-import { Customer, ReminderLog, ShopProfile, Transaction } from '../types';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { Bill, BillItem, Campaign, Customer, PaymentMode, ReminderLog, ShopProfile, Transaction } from '../types';
+import { computeBill } from '../lib/gst';
 import { initialCustomers, initialShopProfile, initialTransactions } from '../utils/seedData';
 import { KEYS, migrateV1, newId, runStorageMigration, safeGet, safeSet } from '../lib/storage';
 import {
@@ -19,20 +20,30 @@ const AVATAR_COLORS = [
   'bg-cyan-600', 'bg-purple-600', 'bg-teal-600', 'bg-orange-600',
 ];
 
-export type NewTransaction = Pick<Transaction, 'customer_id' | 'type' | 'amount_paise' | 'note' | 'source'>;
-export type NewCustomer = Pick<Customer, 'name' | 'phone' | 'note' | 'consent_given_at'>;
+export type NewTransaction = Pick<Transaction, 'customer_id' | 'type' | 'amount_paise' | 'note' | 'source'> &
+  Partial<Pick<Transaction, 'book' | 'category' | 'bill_id' | 'confirmed_at' | 'items' | 'reward' | 'parse_fixed'>>;
+export type NewCustomer = Pick<Customer, 'name' | 'phone' | 'note' | 'consent_given_at'> &
+  Partial<Pick<Customer, 'email' | 'source' | 'marketing_opt_in' | 'receipts_opt_in'>>;
+
+export type CampaignInput = Pick<Campaign, 'title' | 'message'> & Partial<Pick<Campaign, 'id' | 'kind' | 'recipients' | 'is_template'>>;
 
 export function useLedger() {
   const [profile, setProfile] = useState<ShopProfile>(() => safeGet(KEYS.PROFILE, initialShopProfile));
   const [customers, setCustomers] = useState<Customer[]>(() => safeGet(KEYS.CUSTOMERS, initialCustomers));
   const [transactions, setTransactions] = useState<Transaction[]>(() => safeGet(KEYS.TRANSACTIONS, initialTransactions));
   const [reminders, setReminders] = useState<ReminderLog[]>(() => safeGet(KEYS.REMINDERS, []));
+  const [bills, setBills] = useState<Bill[]>(() => safeGet(KEYS.BILLS, []));
+  const [campaigns, setCampaigns] = useState<Campaign[]>(() => safeGet(KEYS.CAMPAIGNS, []));
+  const campaignsRef = useRef(campaigns);
+  campaignsRef.current = campaigns;
   const [lastAction, setLastAction] = useState<{ id: string; transaction: Transaction; timestamp: number } | null>(null);
 
   useEffect(() => safeSet(KEYS.PROFILE, profile), [profile]);
   useEffect(() => safeSet(KEYS.CUSTOMERS, customers), [customers]);
   useEffect(() => safeSet(KEYS.TRANSACTIONS, transactions), [transactions]);
   useEffect(() => safeSet(KEYS.REMINDERS, reminders), [reminders]);
+  useEffect(() => safeSet(KEYS.BILLS, bills), [bills]);
+  useEffect(() => safeSet(KEYS.CAMPAIGNS, campaigns), [campaigns]);
 
   const customerBalances = useMemo(
     () => computeBalances(transactions, customers.map((c) => c.id)),
@@ -82,13 +93,14 @@ export function useLedger() {
       if (!Number.isInteger(tx.amount_paise) || tx.amount_paise <= 0) {
         throw new Error('amount_paise must be a positive integer');
       }
-      if (tx.type !== 'sale' && !tx.customer_id) throw new Error('credit and payment need a customer');
+      if ((tx.type === 'credit' || tx.type === 'payment') && !tx.customer_id) throw new Error('credit and payment need a customer');
       const newTx: Transaction = {
         ...tx,
         id: newId('tx'),
         shop_id: profile.id,
-        confirmed_at: new Date().toISOString(),
+        confirmed_at: tx.confirmed_at ?? new Date().toISOString(),
       };
+      if (newTx.book !== 'self') delete newTx.book;
       setTransactions((prev) => [newTx, ...prev]);
       setLastAction({ id: newTx.id, transaction: newTx, timestamp: Date.now() });
       return newTx;
@@ -104,6 +116,11 @@ export function useLedger() {
   }, [lastAction]);
 
   const clearUndo = useCallback(() => setLastAction(null), []);
+
+  /** Remove every entry of one person (used when a Self lena-dena contact is deleted). */
+  const deleteTransactionsFor = useCallback((personId: string) => {
+    setTransactions((prev) => prev.filter((t) => t.customer_id !== personId));
+  }, []);
 
   /** Remove a wrong entry (owner confirms in the UI). Balances are recomputed from the log. */
   const deleteTransaction = useCallback((id: string) => {
@@ -124,6 +141,10 @@ export function useLedger() {
         note: data.note,
         created_at: new Date().toISOString(),
         avatar_color: AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)],
+        ...(data.email ? { email: data.email.trim().slice(0, 120) } : {}),
+        ...(data.source ? { source: data.source } : {}),
+        ...(data.marketing_opt_in && phone && data.consent_given_at ? { marketing_opt_in: true } : {}),
+        ...(data.receipts_opt_in && phone && data.consent_given_at ? { receipts_opt_in: true } : {}),
       };
       setCustomers((prev) => [customer, ...prev]);
       return customer;
@@ -132,7 +153,7 @@ export function useLedger() {
   );
 
   const updateCustomer = useCallback(
-    (id: string, updates: Partial<Pick<Customer, 'name' | 'note' | 'receipts_opt_in' | 'statement_key' | 'credit_limit_paise'>>) => {
+    (id: string, updates: Partial<Pick<Customer, 'name' | 'note' | 'receipts_opt_in' | 'statement_key' | 'credit_limit_paise' | 'marketing_opt_in'>>) => {
     setCustomers((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
   }, []);
 
@@ -147,7 +168,7 @@ export function useLedger() {
   /** Customer withdrew consent: remove the phone number, keep the udhaar record. */
   const withdrawConsent = useCallback((id: string) => {
     setCustomers((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, phone: '', consent_given_at: null, receipts_opt_in: false } : c)),
+      prev.map((c) => (c.id === id ? { ...c, phone: '', consent_given_at: null, receipts_opt_in: false, marketing_opt_in: false } : c)),
     );
   }, []);
 
@@ -193,6 +214,8 @@ export function useLedger() {
     setCustomers(initialCustomers);
     setTransactions(initialTransactions);
     setReminders([]);
+    setBills([]);
+    setCampaigns([]);
     setLastAction(null);
   }, []);
 
@@ -201,12 +224,95 @@ export function useLedger() {
     setCustomers([]);
     setTransactions([]);
     setReminders([]);
+    setBills([]);
+    setCampaigns([]);
     setLastAction(null);
   }, []);
 
+  /* ------------------------------- bills ------------------------------- */
+
+  /**
+   * Save a bill and the matching khata entry, in one step the owner has confirmed:
+   * udhaar -> credit on the customer's khata; cash / UPI -> a sale.
+   */
+  const createBill = useCallback(
+    (input: { customer_id: string | null; customer_name: string; customer_gstin?: string; items: BillItem[]; payment_mode: PaymentMode; note?: string }) => {
+      const gst = profile.gst;
+      const include = gst?.prices_include_gst ?? true;
+      const totals = computeBill(input.items, gst?.scheme, include);
+      if (totals.total_paise <= 0) throw new Error('Bill khali hai');
+      if (input.payment_mode === 'udhaar' && !input.customer_id) throw new Error('Udhaar bill ke liye grahak chuniye');
+      const no = profile.next_bill_no ?? 1;
+      const bill: Bill = {
+        id: newId('bill'),
+        shop_id: profile.id,
+        number: `${profile.bill_prefix || 'B'}-${String(no).padStart(4, '0')}`,
+        kind: totals.kind,
+        date: new Date().toISOString(),
+        customer_id: input.customer_id,
+        customer_name: input.customer_name.trim(),
+        customer_gstin: input.customer_gstin?.trim().toUpperCase() || undefined,
+        items: input.items,
+        prices_include_gst: include,
+        taxable_paise: totals.taxable_paise,
+        cgst_paise: totals.cgst_paise,
+        sgst_paise: totals.sgst_paise,
+        round_off_paise: totals.round_off_paise,
+        total_paise: totals.total_paise,
+        payment_mode: input.payment_mode,
+        note: input.note?.trim() || undefined,
+      };
+      setBills((prev) => [bill, ...prev]);
+      setProfile((p) => ({ ...p, next_bill_no: no + 1 }));
+      const itemsNote = input.items.map((i) => i.name).slice(0, 3).join(', ');
+      const tx: Transaction = {
+        id: newId('tx'),
+        shop_id: profile.id,
+        customer_id: input.customer_id,
+        type: input.payment_mode === 'udhaar' ? 'credit' : 'sale',
+        amount_paise: bill.total_paise,
+        note: `Bill ${bill.number}${itemsNote ? ` • ${itemsNote}` : ''}`,
+        source: 'manual',
+        confirmed_at: bill.date,
+        bill_id: bill.id,
+      };
+      setTransactions((prev) => [tx, ...prev]);
+      return bill;
+    },
+    [profile],
+  );
+
+  /** Cancel a bill: it stays in the list marked cancelled; its khata entry is removed. */
+  const cancelBill = useCallback((id: string) => {
+    setBills((prev) => prev.map((b) => (b.id === id ? { ...b, cancelled: true, share_key: undefined } : b)));
+    setTransactions((prev) => prev.filter((t) => t.bill_id !== id));
+  }, []);
+
+  const setBillShareKey = useCallback((id: string, key: string | undefined) => {
+    setBills((prev) => prev.map((b) => (b.id === id ? { ...b, share_key: key } : b)));
+  }, []);
+
+  /* ----------------------------- campaigns ----------------------------- */
+
+  const saveCampaign = useCallback((c: CampaignInput) => {
+    const id = c.id && campaignsRef.current.some((x) => x.id === c.id) ? c.id : newId('camp');
+    setCampaigns((prev) => {
+      const fields = { title: c.title, message: c.message, kind: c.kind ?? 'offer', recipients: c.recipients, is_template: c.is_template || undefined };
+      if (prev.some((x) => x.id === id)) return prev.map((x) => (x.id === id ? { ...x, ...fields } : x));
+      return [{ id, ...fields, created_at: new Date().toISOString(), sent_to: [] }, ...prev];
+    });
+    return id;
+  }, []);
+
+  const markCampaignSent = useCallback((id: string, customerId: string) => {
+    setCampaigns((prev) => prev.map((c) => (c.id === id && !c.sent_to.includes(customerId) ? { ...c, sent_to: [...c.sent_to, customerId] } : c)));
+  }, []);
+
+  const deleteCampaign = useCallback((id: string) => setCampaigns((prev) => prev.filter((c) => c.id !== id)), []);
+
   const exportData = useCallback(
-    () => ({ version: 2, exported_at: new Date().toISOString(), profile, customers, transactions, reminders }),
-    [profile, customers, transactions, reminders],
+    () => ({ version: 3, exported_at: new Date().toISOString(), profile, customers, transactions, reminders, bills, campaigns }),
+    [profile, customers, transactions, reminders, bills, campaigns],
   );
 
   const importData = useCallback((data: unknown) => {
@@ -218,6 +324,8 @@ export function useLedger() {
     setCustomers(migrated.customers);
     setTransactions(migrated.transactions);
     setReminders(migrated.reminders);
+    if (Array.isArray(d.bills)) setBills(d.bills as Bill[]);
+    if (Array.isArray(d.campaigns)) setCampaigns(d.campaigns as Campaign[]);
     return true;
   }, []);
 
@@ -227,6 +335,14 @@ export function useLedger() {
     customers,
     transactions,
     reminders,
+    bills,
+    campaigns,
+    createBill,
+    cancelBill,
+    setBillShareKey,
+    saveCampaign,
+    markCampaignSent,
+    deleteCampaign,
     customerBalances,
     todaySummary,
     totalUdhaar,
@@ -239,6 +355,7 @@ export function useLedger() {
     undoLastTransaction,
     clearUndo,
     deleteTransaction,
+    deleteTransactionsFor,
     addCustomer,
     updateCustomer,
     recordConsent,

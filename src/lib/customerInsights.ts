@@ -6,6 +6,14 @@
  */
 import type { LedgerTx } from './ledger.js';
 
+/** Reason line for a credit limit suggestion in the chosen language. */
+export function creditLimitReason(sg: Pick<CreditLimitSuggestion, 'repaid_cycles' | 'max_repaid_paise'>, lang: 'hinglish' | 'english' | 'hindi'): string {
+  const L = (h: string, e: string, hi: string) => (lang === 'english' ? e : lang === 'hindi' ? hi : h);
+  if (!sg.repaid_cycles) return L('Abhi tak poora udhaar ek baar bhi wapas nahi hua, isliye seema sujhane ke liye data kam hai.', 'Credit has not been fully repaid even once yet, so there is too little data to suggest a limit.', 'अभी तक पूरा उधार एक बार भी वापस नहीं हुआ, इसलिए सीमा सुझाने के लिए डेटा कम है।');
+  const r = Math.round(sg.max_repaid_paise / 100);
+  return L(`${sg.repaid_cycles} baar poora udhaar chukaya; sabse bada chukaya hua baaki ₹${r}.`, `Fully repaid ${sg.repaid_cycles} times; largest balance repaid ₹${r}.`, `${sg.repaid_cycles} बार पूरा उधार चुकाया; सबसे बड़ा चुकाया हुआ बाकी ₹${r}।`);
+}
+
 export interface CreditLimitSuggestion {
   /** null when there is not enough history to suggest anything */
   limit_paise: number | null;
@@ -28,7 +36,7 @@ function roundLimit(paise: number): number {
  * repayment record: more cycles repaid -> a bit more room, an unpaid old balance -> less.
  */
 export function suggestCreditLimit(txs: LedgerTx[], score: number, now = new Date()): CreditLimitSuggestion {
-  const sorted = [...txs].filter((t) => t.type !== 'sale').sort((a, b) => a.confirmed_at.localeCompare(b.confirmed_at));
+  const sorted = [...txs].filter((t) => t.type === 'credit' || t.type === 'payment').sort((a, b) => a.confirmed_at.localeCompare(b.confirmed_at));
   let balance = 0;
   let peak = 0;
   let maxRepaid = 0;

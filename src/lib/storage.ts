@@ -3,7 +3,7 @@
  * v2 keys hold the spec data model (integer paise, shop_id, consent dates).
  * Data saved by the earlier v1 prototype (rupee amounts) is migrated once on first load.
  */
-import type { Customer, Product, ReminderLog, ShelfScan, ShopProfile, Transaction } from '../types';
+import type { SelfData, Bill, Campaign, Customer, Product, PurchaseOrder, ReminderLog, ShelfScan, ShopProfile, Transaction } from '../types';
 import { rupeesToPaise } from './money.js';
 import { sanitizeDetections } from './shelf.js';
 
@@ -15,6 +15,11 @@ export const KEYS = {
   CATALOG: 'dukaan_saathi_catalog_v2',
   SCANS: 'dukaan_saathi_scans_v2',
   REORDER: 'dukaan_saathi_reorder_v2',
+  BILLS: 'dukaan_saathi_bills_v1',
+  CAMPAIGNS: 'dukaan_saathi_campaigns_v1',
+  ORDERS: 'dukaan_saathi_orders_v1',
+  /** Self (personal) space: contacts, budgets, bills, goals */
+  SELF: 'dukaan_saathi_self_v1',
   /** Saathi chat history (this browser only, never synced). */
   CHATS: 'dukaan_saathi_chats_v1',
 } as const;
@@ -28,6 +33,8 @@ const V1 = {
   SCANS: 'dukaan_saathi_scans_v1',
   REORDER: 'dukaan_saathi_reorder_v1',
 };
+
+export const EMPTY_SELF: SelfData = { contacts: [], budgets: {}, bills: [], goals: [] };
 
 export function safeGet<T>(key: string, fallback: T): T {
   try {
@@ -94,6 +101,8 @@ export function migrateV1(raw: {
     created_at: c.created_at ?? now,
     avatar_color: c.avatar_color,
     receipts_opt_in: Boolean(c.consent_given_at && c.receipts_opt_in),
+    marketing_opt_in: Boolean(c.consent_given_at && c.marketing_opt_in),
+    ...(typeof c.gstin === 'string' && c.gstin ? { gstin: c.gstin } : {}),
     statement_key: typeof c.statement_key === 'string' ? c.statement_key : null,
     credit_limit_paise: Number.isInteger(c.credit_limit_paise) ? c.credit_limit_paise : null,
   }));
@@ -102,11 +111,14 @@ export function migrateV1(raw: {
     id: t.id,
     shop_id: t.shop_id ?? shopId,
     customer_id: t.customer_id ?? null,
-    type: t.type === 'payment' ? 'payment' : t.type === 'sale' ? 'sale' : 'credit',
+    type: ['payment', 'sale', 'expense', 'income'].includes(t.type) ? t.type : 'credit',
     amount_paise: typeof t.amount_paise === 'number' ? t.amount_paise : rupeesToPaise(Number(t.amount) || 0),
     note: t.note ?? '',
     source: t.source === 'voice' || t.source === 'text' ? t.source : 'manual',
     confirmed_at: t.confirmed_at ?? t.date ?? now,
+    ...(t.book === 'self' ? { book: 'self' as const } : {}),
+    ...(typeof t.category === 'string' ? { category: t.category } : {}),
+    ...(typeof t.bill_id === 'string' ? { bill_id: t.bill_id } : {}),
   }));
 
   const reminders: ReminderLog[] = (raw.reminders ?? []).map((r) => ({
@@ -212,6 +224,10 @@ export interface LocalShopData {
   catalog: Product[];
   scans: ShelfScan[];
   reorder: unknown[];
+  bills?: Bill[];
+  campaigns?: Campaign[];
+  orders?: PurchaseOrder[];
+  self?: SelfData;
 }
 
 export function localOwner(): string | null {
@@ -253,6 +269,10 @@ export function readLocalData(): LocalShopData | null {
     catalog: safeGet(KEYS.CATALOG, []),
     scans: safeGet(KEYS.SCANS, []),
     reorder: safeGet(KEYS.REORDER, []),
+    bills: safeGet(KEYS.BILLS, []),
+    campaigns: safeGet(KEYS.CAMPAIGNS, []),
+    orders: safeGet(KEYS.ORDERS, []),
+    self: safeGet(KEYS.SELF, EMPTY_SELF),
   };
 }
 
@@ -264,4 +284,8 @@ export function writeLocalData(d: LocalShopData) {
   safeSet(KEYS.CATALOG, d.catalog);
   safeSet(KEYS.SCANS, d.scans);
   safeSet(KEYS.REORDER, d.reorder);
+  safeSet(KEYS.BILLS, d.bills ?? []);
+  safeSet(KEYS.CAMPAIGNS, d.campaigns ?? []);
+  safeSet(KEYS.ORDERS, d.orders ?? []);
+  safeSet(KEYS.SELF, d.self ?? EMPTY_SELF);
 }

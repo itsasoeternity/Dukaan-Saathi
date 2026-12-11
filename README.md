@@ -1,8 +1,23 @@
 # Dukaan Saathi
 
-A WhatsApp-style web app for small Indian kirana shops. The owner records udhaar (credit), payments and sales by
-voice or text in Hindi, English or Hinglish, sends UPI payment reminders through WhatsApp, checks shelf gaps
-from a photo, and sees a simple daily dashboard.
+> **Dukaan Saathi is a digital assistant for small Indian shops.** It replaces the paper khata and the guesswork
+> about stock with one simple phone app that speaks Hinglish, Hindi or English.
+
+## About
+
+Most kirana stores, medical shops and small businesses in India still run on a paper notebook: who owes how much,
+what was sold and what needs ordering. Dukaan Saathi puts all of that on the owner's phone:
+
+- **Khata (udhaar book):** credit and payments by voice or text, with the products each customer took.
+  Customers can open their own account by scanning the shop's QR code.
+- **Payment collection:** WhatsApp reminders with a UPI link and QR code, plus a trust score for each customer.
+- **Stock that keeps itself up to date:** every bill and khata entry takes items off the shelf. The owner gets an
+  alert at 5 units and at every lower count, and shelf photos and barcodes help add products.
+- **GST bills, expenses and a daily dashboard** with the numbers that matter to a small shop.
+- **A personal space** for the owner's own household money, kept separate from the shop's books.
+
+It is a paid app: every new shop gets a 2-day free trial, then pays by UPI to unlock premium. An admin panel
+approves shops and payments, and it never shows customers' personal data.
 
 **Status:** a working prototype following *Dukaan Saathi: App Build Spec* (10 Nov 2026). Phase 1 is done in
 code; from Phase 2 there is now email login, per-shop data on the server and an admin dashboard (built on
@@ -14,7 +29,7 @@ The WhatsApp chat inside the app is a simulation; reminders open real WhatsApp a
 | Who | Where | How |
 | --- | --- | --- |
 | Shop owner (vendor) | `/` | Email + password. Sign up on the login screen, or the admin creates the account. Each shop's khata is saved on the server and only that shop can read it. |
-| Platform admin | `/admin` | `ADMIN_EMAIL` / `ADMIN_PASSWORD` environment variables (never stored in code). Creates, edits, suspends and deletes vendors, resets passwords, sets plans, sees platform totals and AI usage. |
+| Platform admin | `/admin` | `ADMIN_EMAIL` / `ADMIN_PASSWORD` environment variables (never stored in code). Creates, edits, suspends and deletes vendors, resets passwords, approves / disables shops, unlocks or locks premium, sets the free trial, approves UPI payments (UTR), sees each shop's business numbers, platform totals and AI usage. |
 | Demo | `/` → "Bina login demo dekhein" | Sample data in this browser only; AI features are off. |
 
 The admin sees shop-level totals only — never a shop's customer names, phone numbers or per-customer
@@ -36,7 +51,7 @@ recognition transcript is used when the browser has one.
 | --- | --- |
 | `npm run dev` | Express server + Vite dev server |
 | `npm run build` then `npm start` | Production build served by the same server |
-| `npm test` | 70 tests (parser, matching, ledger maths, reminders, receipts, credit limit, reminder day, statement links, shelf rules, migration, login, admin privacy, vendor isolation) |
+| `npm test` | 81 tests (incl. GST maths, pay links, templates, campaigns, Self book, Excel, bill links); (parser, matching, ledger maths, reminders, receipts, credit limit, reminder day, statement links, shelf rules, migration, login, admin privacy, vendor isolation) |
 | `npm run eval` | Parser accuracy on the 50 utterances in `eval/utterances.json` |
 | `npm run eval:voice -- <folder>` | Accuracy on real recordings (see `eval/README.md`) |
 | `npm run lint` | TypeScript check |
@@ -100,13 +115,26 @@ Logic lives in `src/lib/customerInsights.ts`, `src/lib/statement.ts` and `src/li
 
 Limits: offline sync is "last save wins" for the whole khata. If two phones edit the same shop offline at the same time, the later upload replaces the earlier one. One phone per shop is fine.
 
+## Billing, books, campaigns and reports
+
+| Feature | Where | How it works |
+| --- | --- | --- |
+| GST bills + WhatsApp PDF | **Bill** tab; settings in Settings → "Bill aur GST" | GST-registered shops get a **Tax Invoice** (CGST + SGST per rate, HSN, place of supply, amount in words); composition shops a **Bill of Supply**; others a plain **Bill**. Rates can include GST (MRP style) or exclude it. Items come from the catalog (rate, GST %, HSN) or are typed. Payment cash/UPI adds a sale; udhaar adds a credit to the customer's khata. **WhatsApp PDF**: on phones the share sheet attaches the PDF; on desktop WhatsApp opens with a bill link and the PDF downloads. Customers can open `/b/<token>` to view or download the bill. Bills can be cancelled (entry removed, bill kept marked). Intra-state only; confirm rates with a CA. |
+| Business / Self books | **Khata** → Business \| Self | **Self** = the owner's own daily expenses with categories, monthly total, change vs last month and category bars. Never counted in shop numbers, reports or admin totals. **Business → Dukaan kharcha** records shop expenses (rent, bijli, staff...), shown on the dashboard. Voice/text works too: "aaj 200 ka petrol kharcha", "dukaan ka kiraya 8000 kharcha". |
+| Better reminder messages | Reminders | Short lines, bold amount, link on its own line. WhatsApp does not make `upi://` links clickable, so messages now carry an https **pay link** (`/p/<token>`) that opens a page with a UPI button and QR. The token holds only UPI id, shop name and amount. |
+| Own template | Reminders → "Template likhein / badlein" | Placeholders `{rashi}`, `{dukaan}`, `{pay_link}` (no customer name or phone, by design). |
+| Promotion campaigns | Reminders → "Offer / Campaign" | Ready-made offers (tyohar, naya stock, home delivery, weekend sale) or your own. Sent one by one to customers who opted in to offers (Khata → customer → "Offers ke message"), or shared to WhatsApp Status / Broadcast. Every message ends with a "STOP" opt-out line. |
+| Excel report | Khata → "Excel report", Settings | `.xlsx` with Summary, Mahine-war (12 months), Grahak (status colours), Entries, Bills, Dukaan kharcha and optionally Self kharcha. Data bars on amounts give a chart-like view inside Excel; filters and frozen headers. |
+| Reorder and shelf | Stock | Photos are tagged by rack/section and compared with the last photo of the same rack. "Sab khatam/kam items reorder mein" in one tap. Per supplier: "WhatsApp order" marks it ordered; "Saman aa gaya" marks items in stock and moves the order to history; "Dobara order" repeats it. Catalog items can be edited (bill rate, MRP, GST, HSN, reorder size, supplier). |
+| Publish basics | `/privacy`, `/terms`, robots.txt, error screen | Draft privacy policy and terms written from what the app does (get a lawyer to review). Set `VITE_SUPPORT_EMAIL`. Mobile bottom bar: Home, Khata, mic, Bill, Aur (Stock, Reminders, Insights, Chat, Settings). |
+
 ## Before making claims (pitch checklist)
 
 - **Voice accuracy is not measured yet.** The 100% figure is on 50 typed utterances written by the developer. Record 50 real voice notes in noisy shops and run `npm run eval:voice` before saying how well voice works.
 - **Reminders are not automatic.** Every reminder and receipt opens WhatsApp and the owner taps send. Some competitors send automatically. Automatic sending needs the WhatsApp Cloud API and Meta approval, so say "one-tap reminders", not "automatic reminders".
 - **Languages:** Hindi, English and Hinglish only.
 - **Competitor features have not been checked first-hand.** Don't claim to be better than Khatabook or OkCredit on a feature without checking it.
-- **Not built yet (later):** more Indian languages, GST billing, WhatsApp PDF bills, automatic WhatsApp sending.
+- **Not built yet (later):** more Indian languages, inter-state (IGST) bills, e-invoicing / e-way bills, automatic WhatsApp sending.
 
 ## Acceptance criteria
 
@@ -153,6 +181,12 @@ The API runs as one Vercel function (`api/index.ts`, routed by `vercel.json`); t
    - `ADMIN_EMAIL`, `ADMIN_PASSWORD` — your admin login for `/admin`
    - `SESSION_SECRET` — a long random string
    - `GEMINI_API_KEY` — needed for voice notes and shelf photos
+   - `PREMIUM_UPI_ID` — UPI ID that receives premium payments; `SUPPORT_WHATSAPP` — 10-digit help number
+   - optional: `TRIAL_DAYS` (default 2), `PREMIUM_PRICE_MONTHLY` (299), `PREMIUM_PRICE_YEARLY` (2499)
+   - WhatsApp Saathi: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`,
+     `WHATSAPP_BOT_NUMBER`, `CRON_SECRET`; optional `WHATSAPP_REPORT_TEMPLATE`, `WHATSAPP_REPORT_LANG`
+     (see `.env.example`). In the Meta app set the webhook to `https://<your-site>/api/whatsapp/webhook`.
+     The 9 pm report runs from Vercel Cron (`vercel.json`, 15:30 UTC).
 3. Open `https://<your-site>/admin`, log in, and create vendors (or let shops sign up).
 
 Without `DATABASE_URL` the API still runs but stores data in `/tmp`, which Vercel wipes; the admin dashboard

@@ -31,6 +31,15 @@ export function confirmationText(p: ParsedKhata, customerName: string | null, la
         : lang === 'english'
           ? `Add ${amount} to today's sales? Is this right?`
           : `Aaj ki bikri mein ${amount} jodun? Sahi hai?`;
+    case 'add_expense': {
+      const own = p.expense_book === 'self';
+      const cat = p.expense_category ?? 'kharcha';
+      return lang === 'hindi'
+        ? `${own ? 'अपने' : 'दुकान के'} खर्चे में ${amount} (${cat}) लिखूँ? सही है?`
+        : lang === 'english'
+          ? `Record ${amount} as ${own ? 'your own' : 'a shop'} expense (${cat})? Is this right?`
+          : `${own ? 'Apne (Self)' : 'Dukaan ke'} kharche mein ${amount} (${cat}) likhun? Sahi hai?`;
+    }
     case 'add_customer':
       return lang === 'english'
         ? 'Open the Khata tab to add a new customer (their consent is needed to save a phone number).'

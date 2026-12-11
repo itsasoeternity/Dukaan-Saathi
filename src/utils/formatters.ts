@@ -1,3 +1,4 @@
+import { bharosaScore } from '../lib/bharosa';
 import { Language, Transaction } from '../types';
 
 export { formatPaise } from '../lib/money';
@@ -105,42 +106,7 @@ export function getOverdueSeverity(lastTxDate: string | undefined, balance: numb
   return { color: 'green', days, label: `Recent (${days || 1} din)` };
 }
 
-/**
- * Calculate Bharosa Score (0 - 100)
- * Simple heuristic from repayment speed and on-time repayment ratio
- */
-export function calculateBharosaScore(transactions: Transaction[]): {
-  score: number;
-  badge: 'Bharosemand' | 'Theek' | 'Dhyaan do';
-  color: string;
-  repaymentRatio: number;
-} {
-  if (!transactions || transactions.length === 0) {
-    return { score: 70, badge: 'Theek', color: 'text-amber-700 bg-amber-50 border-amber-200', repaymentRatio: 70 };
-  }
-
-  const totalCredit = transactions
-    .filter((t) => t.type === 'credit')
-    .reduce((sum, t) => sum + t.amount_paise, 0);
-
-  const totalPaid = transactions
-    .filter((t) => t.type === 'payment')
-    .reduce((sum, t) => sum + t.amount_paise, 0);
-
-  if (totalCredit === 0) {
-    return { score: 95, badge: 'Bharosemand', color: 'text-emerald-700 bg-emerald-50 border-emerald-200', repaymentRatio: 100 };
-  }
-
-  const rawRatio = Math.min(1.2, totalPaid / totalCredit);
-  // Scale from 40 to 98
-  let score = Math.round(40 + rawRatio * 50);
-  if (transactions.length > 5) score = Math.min(99, score + 5);
-
-  if (score >= 80) {
-    return { score, badge: 'Bharosemand', color: 'text-emerald-700 bg-emerald-50 border-emerald-200', repaymentRatio: Math.round(rawRatio * 100) };
-  }
-  if (score >= 60) {
-    return { score, badge: 'Theek', color: 'text-amber-700 bg-amber-50 border-amber-200', repaymentRatio: Math.round(rawRatio * 100) };
-  }
-  return { score, badge: 'Dhyaan do', color: 'text-rose-700 bg-rose-50 border-rose-200', repaymentRatio: Math.round(rawRatio * 100) };
+/** Bharosa score (0-100). See lib/bharosa.ts for how it is worked out. */
+export function calculateBharosaScore(transactions: Transaction[]) {
+  return bharosaScore(transactions);
 }

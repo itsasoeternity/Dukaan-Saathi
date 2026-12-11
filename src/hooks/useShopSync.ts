@@ -2,6 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { account, ApiError } from '../services/account';
 import { hasUnsynced as hasUnsyncedChanges, markUnsynced, type LocalShopData } from '../lib/storage';
 
+/**
+ * While the app opened from this phone's cache and the server copy is still on its way, uploads wait,
+ * so an old copy never overwrites newer changes made on another device.
+ */
+export const syncHold = { on: false };
+
 export type SyncStatus = 'off' | 'saved' | 'saving' | 'pending' | 'offline' | 'error';
 
 /** Big photos stay on this phone only; the server keeps the scan results and small thumbnails. */
@@ -25,8 +31,13 @@ export function useShopSync(enabled: boolean, data: LocalShopData) {
   const first = useRef(true);
   latest.current = data;
 
-  const save = useCallback(async () => {
+  const save = useCallback(async (): Promise<void> => {
     if (!enabled) return;
+    if (syncHold.on) {
+      if (timer.current) window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => void save(), 700);
+      return;
+    }
     if (timer.current) {
       window.clearTimeout(timer.current);
       timer.current = null;
@@ -43,8 +54,9 @@ export function useShopSync(enabled: boolean, data: LocalShopData) {
       setStatus('saved');
     } catch (err) {
       setStatus(err instanceof ApiError && err.status === 0 ? 'offline' : 'error');
-      if (err instanceof ApiError && err.status === 401) {
-        // Session expired or account suspended: go back to the login screen.
+      if (err instanceof ApiError && (err.status === 401 || err.status === 402 || err.status === 403)) {
+        // Session expired, trial over (402: the premium screen) or account disabled. Changes stay on the
+        // phone (still marked unsynced) and upload once premium is on.
         window.location.reload();
       }
     }
@@ -62,7 +74,7 @@ export function useShopSync(enabled: boolean, data: LocalShopData) {
     setStatus(navigator.onLine === false ? 'offline' : 'pending');
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(save, 1200);
-  }, [enabled, save, data.profile, data.customers, data.transactions, data.reminders, data.catalog, data.scans, data.reorder]);
+  }, [enabled, save, data.profile, data.customers, data.transactions, data.reminders, data.catalog, data.scans, data.reorder, data.bills, data.campaigns, data.orders]);
 
   // While offline or failing, retry every 30 seconds as well.
   useEffect(() => {

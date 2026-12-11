@@ -1,18 +1,43 @@
 import React, { useState } from 'react';
-import { Store, LogIn, UserPlus, Sparkles, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { Store, LogIn, UserPlus, ShieldCheck, AlertTriangle, ArrowLeft, ArrowRight, Check, Languages } from 'lucide-react';
 import { account, Me } from '../../services/account';
+import { BUSINESS_TYPES, BusinessType, businessInfo, PRELOGIN_LANG_KEY, preloginLang, SIGNUP_BUSINESS_KEY } from '../../lib/business';
+import { pick } from '../../lib/i18n';
+import type { Language } from '../../types';
+import type { LocalShopData } from '../../lib/storage';
 
 interface LoginScreenProps {
   variant: 'shop' | 'admin';
   signupAllowed: boolean;
   /** Set when the API could not be reached (e.g. static-only hosting). */
   apiError?: string | null;
-  onLoggedIn: (me: Me) => void;
-  onDemo?: () => void;
+  /** The login answer can carry the khata already, saving a second request. */
+  onLoggedIn: (me: Me, pre?: { data: LocalShopData | null }) => unknown;
 }
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({ variant, signupAllowed, apiError, onLoggedIn, onDemo }) => {
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
+const LANGS: Array<{ id: Language; label: string }> = [
+  { id: 'hinglish', label: 'Hinglish' },
+  { id: 'hindi', label: 'हिंदी' },
+  { id: 'english', label: 'English' },
+];
+
+const langIndex = (l: Language) => (l === 'english' ? 1 : l === 'hindi' ? 2 : 0);
+
+export const LoginScreen: React.FC<LoginScreenProps> = ({ variant, signupAllowed, apiError, onLoggedIn }) => {
+  const [lang, setLang] = useState<Language>(preloginLang);
+  const L = (h: string, e: string, hi: string) => pick(lang, h, e, hi);
+  const chooseLang = (l: Language) => {
+    setLang(l);
+    try {
+      localStorage.setItem(PRELOGIN_LANG_KEY, l);
+    } catch {
+      // ignore
+    }
+  };
+
+  /** login | signup step 1 (business type) | signup step 2 (details) */
+  const [mode, setMode] = useState<'login' | 'type' | 'signup'>('login');
+  const [business, setBusiness] = useState<BusinessType | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [shopName, setShopName] = useState('');
@@ -25,94 +50,194 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ variant, signupAllowed
     setError(null);
     setBusy(true);
     try {
-      const me =
-        mode === 'login'
-          ? await account.login(email, password)
-          : await account.signup({ email, password, shopName, ownerName });
-      onLoggedIn(me);
+      if (mode === 'signup') {
+        try {
+          localStorage.setItem(SIGNUP_BUSINESS_KEY, business ?? 'kirana');
+        } catch {
+          // ignore
+        }
+      }
+      const me = mode === 'login' ? await account.login(email, password) : await account.signup({ email, password, shopName, ownerName });
+      const withData = me as Me & { data?: LocalShopData | null };
+      // Keep "Logging in..." on the button until the app is ready to show.
+      await onLoggedIn(me, withData.data !== undefined ? { data: withData.data } : undefined);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login nahi ho paya');
+      setError(err instanceof Error ? err.message : L('Login nahi ho paya', 'Could not log in', 'लॉगिन नहीं हो पाया'));
     } finally {
       setBusy(false);
     }
   };
 
-  const input = 'w-full px-3.5 py-2.5 rounded-xl border border-emerald-200 focus:outline-none focus:ring-2 focus:ring-[#25D366] text-sm';
+  const go = (m: typeof mode) => {
+    setMode(m);
+    setError(null);
+  };
+
+  const input = 'ds-input';
+  const info = business ? businessInfo(business) : null;
+  const i = langIndex(lang);
 
   return (
-    <div className="min-h-screen bg-[#F2F8F5] flex items-center justify-center p-4">
-      <div className="bg-white w-full max-w-sm rounded-3xl shadow-xl overflow-hidden border border-emerald-100">
-        <div className="bg-gradient-to-br from-[#0B3D2E] to-[#1F7A5C] text-white p-6 text-center">
-          <div className="w-14 h-14 rounded-2xl bg-[#25D366] text-[#0B3D2E] mx-auto flex items-center justify-center mb-3">
+    <div className="min-h-screen bg-canvas flex items-center justify-center p-4">
+      <div className={`bg-white w-full rounded-3xl shadow-xl overflow-hidden border border-line transition-[max-width] ${mode === 'type' ? 'max-w-2xl' : 'max-w-sm'}`}>
+        <div className="relative ds-hero p-6 text-center">
+          {/* Language switch: works before login */}
+          <div className="absolute top-3 right-3 flex items-center gap-0.5 bg-white/10 rounded-xl p-0.5" role="group" aria-label="Language / भाषा">
+            <Languages className="w-3.5 h-3.5 mx-1 text-emerald-100" aria-hidden="true" />
+            {LANGS.map((l) => (
+              <button
+                key={l.id}
+                type="button"
+                onClick={() => chooseLang(l.id)}
+                aria-pressed={lang === l.id}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold ${lang === l.id ? 'bg-white text-brand-900' : 'text-emerald-50 hover:bg-white/10'}`}
+              >
+                {l.label}
+              </button>
+            ))}
+          </div>
+          <div className="w-14 h-14 rounded-2xl bg-wa text-brand-900 mx-auto flex items-center justify-center mb-3 mt-4">
             {variant === 'admin' ? <ShieldCheck className="w-7 h-7" /> : <Store className="w-7 h-7" />}
           </div>
           <h1 className="text-2xl font-black tracking-tight">{variant === 'admin' ? 'Dukaan Saathi Admin' : 'Dukaan Saathi'}</h1>
           <p className="text-xs text-emerald-200 mt-1">
-            {variant === 'admin' ? 'Vendors aur platform manage karein' : 'Bolo. Photo kheencho. Paisa wapas pao.'}
+            {variant === 'admin'
+              ? L('Vendors aur platform manage karein', 'Manage vendors and the platform', 'वेंडर और प्लेटफ़ॉर्म संभालें')
+              : L(
+                  'Har chhote business ka saathi: khata, bill, stock aur reminder',
+                  'For every small business: ledger, bills, stock and reminders',
+                  'हर छोटे बिज़नेस का साथी: खाता, बिल, स्टॉक और रिमाइंडर',
+                )}
           </p>
         </div>
 
-        <form onSubmit={submit} className="p-6 space-y-3">
-          {apiError && (
-            <p className="text-xs font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-3 flex gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" /> {apiError}
+        {mode === 'type' ? (
+          <div className="p-5 sm:p-6">
+            <p className="ds-eyebrow mb-1">{L('Step 1 / 2', 'Step 1 of 2', 'चरण 1 / 2')}</p>
+            <h2 className="text-lg font-extrabold text-ink">{L('Aapka business kya hai?', 'What kind of business do you run?', 'आपका बिज़नेस क्या है?')}</h2>
+            <p className="text-sm text-muted mb-4">
+              {L(
+                'Isi hisaab se shuruaati item list aur AI ki salah set hogi. Baad mein Settings se badal sakte hain.',
+                'We set up your starter item list and AI tips for it. You can change it later in Settings.',
+                'इसी हिसाब से शुरुआती आइटम सूची और AI की सलाह सेट होगी। बाद में सेटिंग्स से बदल सकते हैं।',
+              )}
             </p>
-          )}
-          {mode === 'signup' && (
-            <>
-              <input className={input} required placeholder="Dukaan ka naam" value={shopName} onChange={(e) => setShopName(e.target.value)} />
-              <input className={input} placeholder="Owner ka naam" value={ownerName} onChange={(e) => setOwnerName(e.target.value)} />
-            </>
-          )}
-          <input className={input} type="email" required autoComplete="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <input
-            className={input}
-            type="password"
-            required
-            minLength={mode === 'signup' ? 8 : undefined}
-            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-            placeholder={mode === 'signup' ? 'Password (kam se kam 8 characters)' : 'Password'}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          {error && <p className="text-xs font-bold text-rose-600">{error}</p>}
-          <button
-            type="submit"
-            disabled={busy}
-            className="w-full py-3 rounded-xl bg-[#0B3D2E] hover:bg-[#124b39] text-white font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
-          >
-            {mode === 'login' ? <LogIn className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
-            {busy ? 'Ruko...' : mode === 'login' ? 'Login' : 'Account banayein'}
-          </button>
-
-          {variant === 'shop' && signupAllowed && (
-            <button
-              type="button"
-              onClick={() => {
-                setMode(mode === 'login' ? 'signup' : 'login');
-                setError(null);
-              }}
-              className="w-full text-xs font-bold text-[#1F7A5C] hover:underline"
-            >
-              {mode === 'login' ? 'Naya dukaan account banayein' : 'Pehle se account hai? Login karein'}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5" role="radiogroup" aria-label={L('Business type', 'Business type', 'बिज़नेस का प्रकार')}>
+              {BUSINESS_TYPES.map((b) => {
+                const active = business === b.id;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setBusiness(b.id)}
+                    className={`relative text-left p-3 rounded-2xl border transition-colors ${active ? 'border-brand bg-brand-50 ring-2 ring-brand/30' : 'border-line hover:border-line-strong hover:bg-surface-2'}`}
+                  >
+                    {active && <Check className="absolute top-2.5 right-2.5 w-4 h-4 text-brand" />}
+                    <span className="text-2xl leading-none" aria-hidden="true">{b.emoji}</span>
+                    <span className="block mt-2 text-[13px] font-bold text-ink leading-snug pr-4">{b.label[i]}</span>
+                    <span className="block text-[11px] text-muted leading-snug mt-0.5">{b.hint[i]}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center justify-between gap-3 mt-5">
+              <button type="button" onClick={() => go('login')} className="ds-btn ds-btn-ghost text-sm">
+                <ArrowLeft className="w-4 h-4" /> {L('Login', 'Log in', 'लॉगिन')}
+              </button>
+              <button type="button" disabled={!business} onClick={() => go('signup')} className="ds-btn ds-btn-primary text-sm disabled:opacity-40">
+                {L('Aage badhein', 'Continue', 'आगे बढ़ें')} <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={submit} className="p-6 space-y-3">
+            {apiError && (
+              <p className="text-xs font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-3 flex gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" /> {apiError}
+              </p>
+            )}
+            {mode === 'signup' && info && (
+              <>
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-brand-50 border border-brand-100">
+                  <span className="text-xs font-bold text-brand-900 flex items-center gap-2 min-w-0">
+                    <span className="text-lg leading-none" aria-hidden="true">{info.emoji}</span>
+                    <span className="truncate">{info.label[i]}</span>
+                  </span>
+                  <button type="button" onClick={() => go('type')} className="text-xs font-bold text-brand hover:underline shrink-0">
+                    {L('Badlein', 'Change', 'बदलें')}
+                  </button>
+                </div>
+                <input
+                  className={input}
+                  required
+                  aria-label={L('Business ka naam', 'Business name', 'बिज़नेस का नाम')}
+                  placeholder={`${L('Business ka naam', 'Business name', 'बिज़नेस का नाम')} (${L('jaise', 'e.g.', 'जैसे')} ${info.example})`}
+                  value={shopName}
+                  onChange={(e) => setShopName(e.target.value)}
+                />
+                <input
+                  className={input}
+                  aria-label={L('Owner ka naam', 'Owner name', 'मालिक का नाम')}
+                  placeholder={L('Owner ka naam', 'Owner name', 'मालिक का नाम')}
+                  value={ownerName}
+                  onChange={(e) => setOwnerName(e.target.value)}
+                />
+              </>
+            )}
+            <input className={input} type="email" required autoComplete="email" aria-label="Email" placeholder={L('Email', 'Email', 'ईमेल')} value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input
+              className={input}
+              type="password"
+              required
+              minLength={mode === 'signup' ? 8 : undefined}
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              aria-label={L('Password', 'Password', 'पासवर्ड')}
+              placeholder={mode === 'signup' ? L('Password (kam se kam 8 akshar)', 'Password (at least 8 characters)', 'पासवर्ड (कम से कम 8 अक्षर)') : L('Password', 'Password', 'पासवर्ड')}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            {error && (
+              <p role="alert" className="text-xs font-bold text-rose-600">
+                {error}
+              </p>
+            )}
+            <button type="submit" disabled={busy} className="ds-btn ds-btn-primary w-full py-3 text-sm disabled:opacity-50">
+              {mode === 'login' ? <LogIn className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
+              {busy
+                ? mode === 'login'
+                  ? L('Login ho raha hai...', 'Logging in...', 'लॉगिन हो रहा है...')
+                  : L('Account ban raha hai...', 'Creating account...', 'अकाउंट बन रहा है...')
+                : mode === 'login' ? L('Login', 'Log in', 'लॉगिन') : L('Account banayein', 'Create account', 'अकाउंट बनाएँ')}
             </button>
-          )}
 
-          {variant === 'shop' && onDemo && (
-            <button
-              type="button"
-              onClick={onDemo}
-              className="w-full py-2.5 rounded-xl bg-[#F5A623] hover:bg-[#e09315] text-[#0B3D2E] font-bold text-xs flex items-center justify-center gap-2"
-            >
-              <Sparkles className="w-4 h-4" /> Bina login demo dekhein (data sirf is browser mein)
-            </button>
-          )}
-          {variant === 'admin' && (
-            <a href="/" className="block text-center text-xs font-bold text-[#1F7A5C] hover:underline">
-              ← Dukaan app par jaayein
-            </a>
-          )}
-        </form>
+            {variant === 'shop' && signupAllowed && (
+              <button type="button" onClick={() => go(mode === 'login' ? 'type' : 'login')} className="w-full text-xs font-bold text-brand hover:underline py-1">
+                {mode === 'login'
+                  ? L('Naya business account banayein', 'Create a new business account', 'नया बिज़नेस अकाउंट बनाएँ')
+                  : L('Pehle se account hai? Login karein', 'Already have an account? Log in', 'पहले से अकाउंट है? लॉगिन करें')}
+              </button>
+            )}
+
+            <p className="text-[11px] text-center text-muted">
+              {L('Aage badhne par aap hamari', 'By continuing you agree to our', 'आगे बढ़ने पर आप हमारी')}{' '}
+              <a href="/terms" className="underline">
+                {L('Terms', 'Terms', 'शर्तों')}
+              </a>{' '}
+              {L('aur', 'and', 'और')}{' '}
+              <a href="/privacy" className="underline">
+                {L('Privacy Policy', 'Privacy Policy', 'प्राइवेसी पॉलिसी')}
+              </a>
+              {L(' se sehmat hain.', '.', ' से सहमत हैं।')}
+            </p>
+            {variant === 'admin' && (
+              <a href="/" className="block text-center text-xs font-bold text-brand hover:underline">
+                ← {L('Dukaan app par jaayein', 'Go to the shop app', 'दुकान ऐप पर जाएँ')}
+              </a>
+            )}
+          </form>
+        )}
       </div>
     </div>
   );

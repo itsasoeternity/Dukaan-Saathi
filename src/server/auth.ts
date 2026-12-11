@@ -18,7 +18,7 @@ export type AuthedRequest = Request & { session?: Session };
 const COOKIE = 'ds_session';
 const MAX_AGE_S = 30 * 24 * 3600;
 
-function secret(): Buffer {
+export function secret(): Buffer {
   const s = process.env.SESSION_SECRET;
   if (s && s.length >= 16) return Buffer.from(s);
   // Fallback so serverless instances agree without extra setup. Set SESSION_SECRET in production.

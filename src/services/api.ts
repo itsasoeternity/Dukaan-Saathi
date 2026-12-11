@@ -14,7 +14,7 @@ import { sanitizeDetections } from '../lib/shelf';
  */
 export function goodEnoughLocally(p: { intent: string; amount_paise: number | null }): boolean {
   if (p.intent === 'unknown') return false;
-  const money = p.intent === 'add_credit' || p.intent === 'add_payment' || p.intent === 'add_sale';
+  const money = p.intent === 'add_credit' || p.intent === 'add_payment' || p.intent === 'add_sale' || p.intent === 'add_expense';
   return !money || p.amount_paise !== null;
 }
 
@@ -54,8 +54,10 @@ export async function parseKhataMessage(params: {
         audioMimeType: params.audioMimeType,
         customers,
         language: params.language,
+        business: businessContext,
       }),
     });
+    if (res.status === 402) premiumNeeded();
     if (!res.ok) throw new Error(`Server returned ${res.status}`);
     return (await res.json()) as AiParsedKhata;
   } catch {
@@ -63,6 +65,12 @@ export async function parseKhataMessage(params: {
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+/** What kind of business the logged-in account is ("pharmacy", "salon"...). Sent with AI requests. */
+let businessContext = '';
+export function setBusinessContext(label: string) {
+  businessContext = label;
 }
 
 export interface ShelfAnalysis {
@@ -91,6 +99,7 @@ export async function analyzeShelfImage(params: {
         imageMimeType: params.imageMimeType,
         previousScanSummary: params.previousScanSummary,
         catalog: params.catalog.map((p) => ({ id: p.id, name: p.name, aliases: p.aliases })),
+        business: businessContext,
       }),
     });
   } catch {
@@ -98,6 +107,10 @@ export async function analyzeShelfImage(params: {
   }
   const body = await res.json().catch(() => null);
   if (res.status === 401) return failed('Shelf photo AI se check karne ke liye login karein (demo mein yeh band hai).');
+  if (res.status === 402) {
+    premiumNeeded();
+    return failed('Shelf photo AI Premium feature hai. Stock ki ginti aur alert free mein chalte hain.');
+  }
   if (!res.ok || !body) {
     return failed(
       (body && typeof body.message === 'string' && body.message) ||
@@ -113,8 +126,9 @@ export async function getFestivalStockSuggestions(festival: string) {
     const res = await fetch('/api/gemini/festival-stock', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ festival }),
+      body: JSON.stringify({ festival, business: businessContext }),
     });
+    if (res.status === 402) premiumNeeded();
     if (!res.ok) throw new Error('Festival API failed');
     return await res.json();
   } catch {
@@ -124,5 +138,14 @@ export async function getFestivalStockSuggestions(festival: string) {
       items: [],
       isDemo: true,
     };
+  }
+}
+
+/** The trial is over (or premium ended): the app opens the Premium sheet. */
+export function premiumNeeded() {
+  try {
+    window.dispatchEvent(new CustomEvent('ds-premium'));
+  } catch {
+    // not in a browser
   }
 }
