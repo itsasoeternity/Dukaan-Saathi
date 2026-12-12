@@ -79,6 +79,14 @@ export function validateShopData(d: unknown): string | null {
       if (self[k] !== undefined && (!Array.isArray(self[k]) || (self[k] as unknown[]).length > 2000)) return `bad self.${k}`;
     }
   }
+  if (x.tools !== undefined) {
+    const tools = x.tools as Record<string, unknown>;
+    if (!tools || typeof tools !== 'object' || Array.isArray(tools)) return 'tools must be an object';
+    for (const [k, v] of Object.entries(tools)) {
+      if (!Array.isArray(v)) return `bad tools.${k}`;
+      if (v.length > 20000) return `too many tools.${k}`;
+    }
+  }
   for (const [k, max] of Object.entries(OPTIONAL_LIMITS)) {
     if (x[k] === undefined) continue;
     if (!Array.isArray(x[k])) return `${k} must be an array`;

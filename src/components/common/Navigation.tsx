@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Home, BookOpen, Mic, Package, TrendingUp, Settings, BellRing, Sparkles, ReceiptText, MoreHorizontal, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Home, BookOpen, Mic, Package, TrendingUp, Settings, BellRing, Sparkles, ReceiptText, MoreHorizontal, PanelLeftClose, PanelLeftOpen, LayoutGrid } from 'lucide-react';
 import { Language } from '../../types';
 import { translations } from '../../utils/translations';
 import { pick } from '../../lib/i18n';
 
-export type NavTab = 'home' | 'khata' | 'assistant' | 'bills' | 'stock' | 'reminders' | 'insights' | 'settings';
+export type NavTab = 'home' | 'khata' | 'assistant' | 'bills' | 'stock' | 'reminders' | 'insights' | 'tools' | 'settings';
 
 type NavItem = { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> };
 
@@ -72,6 +72,7 @@ export const Navigation: React.FC<NavigationProps> = ({ currentTab, onTabChange,
       items: [
         { id: 'reminders', label: L('Reminder', 'Reminders', 'रिमाइंडर'), icon: BellRing },
         { id: 'insights', label: t.insights, icon: TrendingUp },
+        { id: 'tools', label: L('Saathi Tools', 'Saathi Tools', 'साथी टूल्स'), icon: LayoutGrid },
         { id: 'assistant', label: L('Saathi AI Chat', 'Saathi AI Chat', 'साथी एआई चैट'), icon: Sparkles },
       ],
     },
@@ -79,6 +80,7 @@ export const Navigation: React.FC<NavigationProps> = ({ currentTab, onTabChange,
   ];
   const moreItems: NavItem[] = [
     { id: 'stock', label: stockLabel, icon: Package },
+    { id: 'tools', label: L('Saathi Tools', 'Saathi Tools', 'साथी टूल्स'), icon: LayoutGrid },
     { id: 'reminders', label: L('Reminder', 'Reminders', 'रिमाइंडर'), icon: BellRing },
     { id: 'insights', label: t.insights, icon: TrendingUp },
     { id: 'assistant', label: L('Saathi Chat', 'Saathi Chat', 'साथी चैट'), icon: Sparkles },

@@ -5,6 +5,7 @@
  */
 import type { SelfData, Bill, Campaign, Customer, Product, PurchaseOrder, ReminderLog, ShelfScan, ShopProfile, Transaction } from '../types';
 import { rupeesToPaise } from './money.js';
+import { EMPTY_TOOLS, normalizeTools, type ToolsData } from './tools.js';
 import { sanitizeDetections } from './shelf.js';
 
 export const KEYS = {
@@ -20,6 +21,8 @@ export const KEYS = {
   ORDERS: 'dukaan_saathi_orders_v1',
   /** Self (personal) space: contacts, budgets, bills, goals */
   SELF: 'dukaan_saathi_self_v1',
+  /** Saathi Tools: kisht, bachat, galla, claims, deposits, chhutta, delivery, repair, staff, notes */
+  TOOLS: 'dukaan_saathi_tools_v1',
   /** Saathi chat history (this browser only, never synced). */
   CHATS: 'dukaan_saathi_chats_v1',
 } as const;
@@ -228,6 +231,7 @@ export interface LocalShopData {
   campaigns?: Campaign[];
   orders?: PurchaseOrder[];
   self?: SelfData;
+  tools?: ToolsData;
 }
 
 export function localOwner(): string | null {
@@ -273,6 +277,7 @@ export function readLocalData(): LocalShopData | null {
     campaigns: safeGet(KEYS.CAMPAIGNS, []),
     orders: safeGet(KEYS.ORDERS, []),
     self: safeGet(KEYS.SELF, EMPTY_SELF),
+    tools: normalizeTools(safeGet(KEYS.TOOLS, EMPTY_TOOLS)),
   };
 }
 
@@ -288,4 +293,5 @@ export function writeLocalData(d: LocalShopData) {
   safeSet(KEYS.CAMPAIGNS, d.campaigns ?? []);
   safeSet(KEYS.ORDERS, d.orders ?? []);
   safeSet(KEYS.SELF, d.self ?? EMPTY_SELF);
+  safeSet(KEYS.TOOLS, normalizeTools(d.tools));
 }

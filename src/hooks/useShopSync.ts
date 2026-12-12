@@ -74,7 +74,7 @@ export function useShopSync(enabled: boolean, data: LocalShopData) {
     setStatus(navigator.onLine === false ? 'offline' : 'pending');
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(save, 1200);
-  }, [enabled, save, data.profile, data.customers, data.transactions, data.reminders, data.catalog, data.scans, data.reorder, data.bills, data.campaigns, data.orders]);
+  }, [enabled, save, data.profile, data.customers, data.transactions, data.reminders, data.catalog, data.scans, data.reorder, data.bills, data.campaigns, data.orders, data.self, data.tools]);
 
   // While offline or failing, retry every 30 seconds as well.
   useEffect(() => {

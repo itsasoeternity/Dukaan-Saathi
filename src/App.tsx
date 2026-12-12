@@ -26,6 +26,7 @@ import { StockAlertList, StockAlertToast } from './components/stock/StockAlerts'
 import { useStock } from './hooks/useStock';
 import { Language } from './types';
 import { useShopSync } from './hooks/useShopSync';
+import { useTools } from './hooks/useTools';
 import { useSelf } from './hooks/useSelf';
 import { dueBills } from './lib/selfFinance';
 import { hasUnsynced } from './lib/storage';
@@ -48,6 +49,7 @@ const screenLoaders = {
   BillsScreen: () => import('./components/bills/BillsScreen'),
   SelfApp: () => import('./components/self/SelfApp'),
   PremiumScreen: () => import('./components/premium/PremiumScreen'),
+  ToolsScreen: () => import('./components/tools/ToolsScreen'),
 };
 const AssistantChat = React.lazy(() => screenLoaders.AssistantChat().then((m) => ({ default: m.AssistantChat })));
 const KhataScreen = React.lazy(() => screenLoaders.KhataScreen().then((m) => ({ default: m.KhataScreen })));
@@ -57,6 +59,7 @@ const InsightsScreen = React.lazy(() => screenLoaders.InsightsScreen().then((m) 
 const SettingsScreen = React.lazy(() => screenLoaders.SettingsScreen().then((m) => ({ default: m.SettingsScreen })));
 const BillsScreen = React.lazy(() => screenLoaders.BillsScreen().then((m) => ({ default: m.BillsScreen })));
 const SelfApp = React.lazy(() => screenLoaders.SelfApp().then((m) => ({ default: m.SelfApp })));
+const ToolsScreen = React.lazy(() => screenLoaders.ToolsScreen().then((m) => ({ default: m.ToolsScreen })));
 const PremiumScreen = React.lazy(() => screenLoaders.PremiumScreen().then((m) => ({ default: m.PremiumScreen })));
 /** Fetch every screen in the background once the first one is on screen, so switching tabs is instant. */
 function prefetchScreens() {
@@ -165,9 +168,14 @@ export default function App({ mode, shop, onLogout }: AppProps) {
   };
 
   const selfApi = useSelf({ addTransaction, deleteTransactionsFor });
+  const toolsApi = useTools();
+  const toolSuppliers = useMemo(
+    () => [...new Set([...orders.map((o) => o.supplier_name), ...reorderList.map((r) => r.supplier_name), ...catalog.map((c) => c.supplier_name ?? '')].map((x) => x.trim()).filter(Boolean))],
+    [orders, reorderList, catalog],
+  );
 
   const sync = useShopSync(mode === 'shop', {
-    profile, customers, transactions, reminders, catalog, scans, reorder: reorderList, bills, campaigns, orders, self: selfApi.self,
+    profile, customers, transactions, reminders, catalog, scans, reorder: reorderList, bills, campaigns, orders, self: selfApi.self, tools: toolsApi.tools,
   });
 
   const AL = (h: string, e: string, hi: string) => pick(profile.language, h, e, hi);
@@ -657,12 +665,27 @@ export default function App({ mode, shop, onLogout }: AppProps) {
             />
           )}
 
+          {currentTab === 'tools' && (
+            <ToolsScreen
+              api={toolsApi}
+              lang={profile.language}
+              profile={profile}
+              customers={customers}
+              transactions={transactions}
+              addTransaction={addTransaction}
+              bills={bills}
+              catalog={catalog}
+              reminders={reminders}
+              suppliers={toolSuppliers}
+            />
+          )}
+
           {currentTab === 'settings' && (
             <SettingsScreen
               profile={profile}
               onUpdateProfile={setProfile}
               onResetToDemo={handleResetAllToDemo}
-              onClearAllData={clearAllData}
+              onClearAllData={() => { clearAllData(); toolsApi.reset(); }}
               excelSlot={<ExcelExportButton profile={profile} customers={customers} transactions={transactions} bills={bills} className="w-full py-2.5 px-3 rounded-xl bg-gray-50 hover:bg-emerald-50 text-brand-900 font-bold text-xs flex items-center justify-center gap-1.5 border border-line-strong" />}
               onExportData={exportData}
               onImportData={importData}
