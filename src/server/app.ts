@@ -18,7 +18,12 @@ import { rupeesToPaise } from '../lib/money.js';
 import { confirmationText, ReplyLanguage } from '../lib/replies.js';
 import { sanitizeDetections, stripUnitCounts } from '../lib/shelf.js';
 import { adminConfigured, requireLogin, requireRole } from './auth.js';
-import { registerAccountRoutes } from './accounts.js';
+import { hasPremium, PREMIUM_REQUIRED, registerAccountRoutes, requireAccess } from './accounts.js';
+import { registerWhatsAppRoutes } from './whatsapp.js';
+import { registerWaBotRoutes } from './waBot.js';
+import { registerJoinRoutes } from './join.js';
+import { registerTestimonialRoutes } from './testimonials.js';
+import { registerPushRoutes } from './push.js';
 import { getStore } from './store.js';
 
 dotenv.config();
@@ -31,7 +36,8 @@ export const app = express();
 
 app.disable('x-powered-by');
 app.set('trust proxy', true);
-app.use(express.json({ limit: '4mb' }));
+// Keep the raw bytes too: the WhatsApp webhook signature is checked over them.
+app.use(express.json({ limit: '4mb', verify: (req, _res, buf) => ((req as Request & { rawBody?: Buffer }).rawBody = buf) }));
 
 const apiKey = process.env.GEMINI_API_KEY || '';
 // A hard timeout so a slow model never leaves the shopkeeper staring at a spinner.
@@ -112,6 +118,27 @@ app.get('/api/health', async (_req: Request, res: Response) => {
 });
 
 registerAccountRoutes(app);
+registerWhatsAppRoutes(app);
+// WhatsApp Saathi: voice notes are turned into text by Gemini, then read by our own rule-based parser.
+registerWaBotRoutes(app, async (audioBase64, mime) => {
+  if (!ai) return null;
+  const started = Date.now();
+  try {
+    const r = await ai.models.generateContent({
+      model: MODEL,
+      contents: { parts: [{ inlineData: { mimeType: mime, data: audioBase64 } }, { text: 'Transcribe this voice note from an Indian shop owner exactly as spoken (Hindi, English or Hinglish), in Latin script. Write numbers as digits. Output only the transcript.' }] },
+      config: { httpOptions: { timeout: 20_000 } },
+    });
+    recordUsage('voice_entry', r.usageMetadata, Date.now() - started);
+    return (r.text || '').trim() || null;
+  } catch (err) {
+    log('gemini_error', { kind: 'wa_voice', error: errorKind(err), ms: Date.now() - started });
+    return null;
+  }
+});
+registerJoinRoutes(app);
+registerTestimonialRoutes(app);
+registerPushRoutes(app);
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -136,7 +163,7 @@ function lang(input: unknown): ReplyLanguage {
   return input === 'hindi' || input === 'english' ? input : 'hinglish';
 }
 
-const INTENTS: KhataIntent[] = ['add_credit', 'add_payment', 'add_sale', 'query_balance', 'list_overdue', 'add_customer', 'summary', 'unknown'];
+const INTENTS: KhataIntent[] = ['add_credit', 'add_payment', 'add_sale', 'add_expense', 'query_balance', 'list_overdue', 'add_customer', 'summary', 'unknown'];
 
 /**
  * Merge a Gemini parse with the deterministic parse of the same transcript.
@@ -179,6 +206,7 @@ function reconcile(transcript: string, gemini: Record<string, unknown>, customer
     candidate_customer_ids: candidates,
     amount_paise,
     items_note: rule.items_note ?? (typeof gemini.items_note === 'string' ? gemini.items_note : null),
+    ...(intent === 'add_expense' ? { expense_book: rule.expense_book ?? 'business', expense_category: rule.expense_category ?? 'Other' } : {}),
     confidence: Math.round(Math.min(geminiConfidence, needsCustomer && !matched ? 0.5 : 1) * 100) / 100,
     needs_clarification: question !== null,
     clarification_question: question,
@@ -194,9 +222,18 @@ function withReply(p: ParsedKhata, customers: CustomerRef[], language: ReplyLang
 /* 1. Voice / text khata entry                                         */
 /* ------------------------------------------------------------------ */
 
-app.post('/api/gemini/parse-khata', requireLogin, async (req: Request, res: Response) => {
+/** Kind of business sent by the app ("pharmacy", "salon"...). Letters and a few signs only, short. */
+function businessOf(req: Request): string {
+  const raw = typeof req.body?.business === 'string' ? req.body.business : '';
+  const clean = raw.replace(/[^A-Za-z /(),&-]/g, '').trim().slice(0, 80);
+  return clean || 'kirana (grocery / general store)';
+}
+
+app.post('/api/gemini/parse-khata', requireLogin, requireAccess, async (req: Request, res: Response) => {
   const started = Date.now();
   const { text, audioBase64, audioMimeType } = req.body ?? {};
+  // Trial or premium only (requireAccess); after the trial the whole app is locked until payment.
+  const premium = await hasPremium(req);
   const customers = customerRefs(req.body?.customers);
   const language = lang(req.body?.language);
   const typed = typeof text === 'string' ? text.slice(0, 500) : '';
@@ -207,9 +244,9 @@ app.post('/api/gemini/parse-khata', requireLogin, async (req: Request, res: Resp
   // we answer instantly and skip Gemini (fast and free); Gemini only handles the unclear cases.
   const rule = typed ? parseKhataText(typed, customers) : null;
   // Known intent + amount is enough: an unclear customer name is fixed on the confirm card, not by the AI.
-  const money = rule && (rule.intent === 'add_credit' || rule.intent === 'add_payment' || rule.intent === 'add_sale');
+  const money = rule && (rule.intent === 'add_credit' || rule.intent === 'add_payment' || rule.intent === 'add_sale' || rule.intent === 'add_expense');
   const ruleIsConfident = rule && rule.intent !== 'unknown' && (!money || rule.amount_paise !== null);
-  if (!ai || (rule && ruleIsConfident)) {
+  if (!ai || !premium || (rule && ruleIsConfident)) {
     if (rule) {
       usage[audioBase64 ? 'voice_entry' : 'text_entry'].ruleOnly++;
       log('parse_rule_only', { has_audio: Boolean(audioBase64), ms: Date.now() - started });
@@ -221,7 +258,7 @@ app.post('/api/gemini/parse-khata', requireLogin, async (req: Request, res: Resp
   const kind: UsageKind = audioBase64 ? 'voice_entry' : 'text_entry';
   try {
     const customerList = customers.map((c) => `${c.id}: ${c.name}`).join('\n') || 'None';
-    const systemInstruction = `You parse Indian kirana shopkeeper voice notes and messages about udhaar (credit), payments and sales.
+    const systemInstruction = `You parse voice notes and messages from the owner of an Indian small business (${businessOf(req)}) about udhaar (credit), payments and sales.
 Speech may be Hindi, English or Hinglish, noisy, with fillers.
 Examples:
 - "Sharma ji ko 500 udhaar, saman ka" -> add_credit, customer "Sharma ji", amount 500, note "saman"
@@ -279,7 +316,7 @@ Write the transcript exactly as spoken (Latin or Devanagari script). Do not inve
 /* 2. Shelf photo: gaps and low stock, never unit counts                */
 /* ------------------------------------------------------------------ */
 
-app.post('/api/gemini/analyze-shelf', requireLogin, async (req: Request, res: Response) => {
+app.post('/api/gemini/analyze-shelf', requireLogin, requireAccess, async (req: Request, res: Response) => {
   const started = Date.now();
   const { imageBase64, imageMimeType = 'image/jpeg', previousScanSummary } = req.body ?? {};
   if (!imageBase64) return res.status(400).json({ error: 'imageBase64 is required' });
@@ -298,7 +335,7 @@ app.post('/api/gemini/analyze-shelf', requireLogin, async (req: Request, res: Re
 
   try {
     const catalogList = catalog.map((p) => `${p.id}: ${p.name}${p.aliases.length ? ` (${p.aliases.join(', ')})` : ''}`).join('\n');
-    const systemInstruction = `You inspect photos of Indian kirana shop shelves.
+    const systemInstruction = `You inspect photos of the shelves / display of an Indian ${businessOf(req)}.
 RULE: report shelf gaps and low stock from how full each facing looks. NEVER state a number of units, packets or pieces.
 Use status: "out" = empty gap where the product belongs, "low" = sparse facing, "ok" = full facing, "unknown" = cannot tell.
 Notes must describe space ("right half of the row is empty"), not counts.
@@ -367,7 +404,7 @@ Set image_quality_warning if the photo is dark, blurry or badly angled.`;
 /* 3. Festival stock planner (no customer data involved)               */
 /* ------------------------------------------------------------------ */
 
-app.post('/api/gemini/festival-stock', requireLogin, async (req: Request, res: Response) => {
+app.post('/api/gemini/festival-stock', requireLogin, requireAccess, async (req: Request, res: Response) => {
   const started = Date.now();
   const festival = typeof req.body?.festival === 'string' ? req.body.festival.slice(0, 40) : 'Diwali';
   if (!ai) return res.json(demoFestivalStock(festival));
@@ -375,7 +412,7 @@ app.post('/api/gemini/festival-stock', requireLogin, async (req: Request, res: R
   try {
     const response = await ai.models.generateContent({
       model: MODEL,
-      contents: `Suggest 8 kirana grocery items an Indian neighbourhood shop should stock up on before ${festival}.
+      contents: `Suggest 8 items or services an Indian ${businessOf(req)} should stock up on or promote before ${festival}.
 For each: why demand rises, an approximate demand change (e.g. "+70%") and a suggested extra order size. Be realistic.`,
       config: {
         responseMimeType: 'application/json',

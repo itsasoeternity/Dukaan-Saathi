@@ -95,11 +95,11 @@ export const DemoGuideModal: React.FC<DemoGuideModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
-      <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl overflow-hidden border border-emerald-100 flex flex-col max-h-[90vh]">
+      <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl overflow-hidden border border-line flex flex-col max-h-[90vh]">
         {/* Modal Header */}
-        <div className="bg-gradient-to-r from-[#0B3D2E] via-[#1F7A5C] to-[#0B3D2E] text-white p-5 flex items-center justify-between">
+        <div className="ds-hero p-5 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-[#25D366] text-[#0B3D2E] flex items-center justify-center font-black">
+            <div className="w-9 h-9 rounded-xl bg-wa text-brand-900 flex items-center justify-center font-black">
               <Sparkles className="w-5 h-5 fill-current" />
             </div>
             <div>
@@ -116,7 +116,7 @@ export const DemoGuideModal: React.FC<DemoGuideModalProps> = ({
         </div>
 
         {/* Stepper Progress Bar */}
-        <div className="bg-[#DDF3E7] px-5 py-3 flex items-center justify-between border-b border-emerald-100">
+        <div className="bg-brand-50 px-5 py-3 flex items-center justify-between border-b border-line">
           {steps.map((s, idx) => (
             <button
               key={idx}
@@ -126,9 +126,9 @@ export const DemoGuideModal: React.FC<DemoGuideModalProps> = ({
               <div
                 className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
                   idx === currentStep
-                    ? 'bg-[#0B3D2E] text-white ring-2 ring-[#25D366]'
+                    ? 'bg-brand-900 text-white ring-2 ring-wa'
                     : idx < currentStep
-                    ? 'bg-[#25D366] text-[#0B3D2E]'
+                    ? 'bg-wa text-brand-900'
                     : 'bg-white text-emerald-800'
                 }`}
               >
@@ -137,7 +137,7 @@ export const DemoGuideModal: React.FC<DemoGuideModalProps> = ({
               {idx < steps.length - 1 && (
                 <div
                   className={`w-6 sm:w-10 h-0.5 ${
-                    idx < currentStep ? 'bg-[#25D366]' : 'bg-emerald-200'
+                    idx < currentStep ? 'bg-wa' : 'bg-emerald-200'
                   }`}
                 />
               )}
@@ -148,14 +148,14 @@ export const DemoGuideModal: React.FC<DemoGuideModalProps> = ({
         {/* Step Body */}
         <div className="p-6 overflow-y-auto space-y-4">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-[#DDF3E7] text-[#0B3D2E] flex items-center justify-center flex-shrink-0">
-              <Icon className="w-6 h-6 text-[#1F7A5C]" />
+            <div className="w-12 h-12 rounded-2xl bg-brand-50 text-brand-900 flex items-center justify-center flex-shrink-0">
+              <Icon className="w-6 h-6 text-brand" />
             </div>
             <div>
-              <span className="text-[11px] font-bold uppercase tracking-wider text-[#F5A623]">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-amber">
                 Step {currentStep + 1} of 5
               </span>
-              <h4 className="text-lg font-extrabold text-[#123D31]">{step.title}</h4>
+              <h4 className="text-lg font-extrabold text-ink">{step.title}</h4>
             </div>
           </div>
 
@@ -163,19 +163,19 @@ export const DemoGuideModal: React.FC<DemoGuideModalProps> = ({
             <p className="text-[11px] font-semibold text-amber-800 uppercase tracking-wider mb-1">
               Sample Voice / Action Phrase:
             </p>
-            <p className="text-sm font-bold text-[#0B3D2E] font-devanagari italic">
+            <p className="text-sm font-bold text-brand-900 font-devanagari italic">
               {step.phrase}
             </p>
           </div>
 
-          <p className="text-sm text-[#5F7A6E] leading-relaxed">
+          <p className="text-sm text-muted leading-relaxed">
             {step.description}
           </p>
 
           {/* Action Trigger Button */}
           <button
             onClick={handleExecute}
-            className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-[#25D366] to-[#1F7A5C] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md hover:opacity-95 active:scale-98 transition-all"
+            className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-wa to-brand text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md hover:opacity-95 active:scale-98 transition-all"
           >
             <Play className="w-4 h-4 fill-white" />
             <span>{step.buttonLabel}</span>
@@ -196,7 +196,7 @@ export const DemoGuideModal: React.FC<DemoGuideModalProps> = ({
           <button
             onClick={() => setCurrentStep((prev) => Math.min(steps.length - 1, prev + 1))}
             disabled={currentStep === steps.length - 1}
-            className="flex items-center gap-1 text-xs font-bold text-[#0B3D2E] disabled:opacity-30 disabled:pointer-events-none px-3 py-2 rounded-lg hover:bg-emerald-50"
+            className="flex items-center gap-1 text-xs font-bold text-brand-900 disabled:opacity-30 disabled:pointer-events-none px-3 py-2 rounded-lg hover:bg-emerald-50"
           >
             <span>Agla Step</span>
             <ChevronRight className="w-4 h-4" />

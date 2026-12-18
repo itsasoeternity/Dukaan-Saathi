@@ -81,3 +81,40 @@ export function compareScans(current: ShelfDetection[], previous: ShelfDetection
     return { name: c.name, matched_sku: c.matched_sku, previous: prev.status, current: c.status, trend };
   });
 }
+
+const STATUS_RANK: Record<ShelfStatus, number> = { unknown: 0, out: 1, low: 2, ok: 3 };
+
+function detectionKey(d: ShelfDetection): string {
+  return d.matched_sku ? `sku:${d.matched_sku}` : `name:${d.name.toLowerCase().replace(/[^a-z0-9ऀ-ॿ]+/g, ' ').trim()}`;
+}
+
+/**
+ * Joins the results of several shelf photos into one list. A product seen in more than one photo
+ * keeps its best status (if it is full on one shelf the shop is not out of it), the highest confidence,
+ * and notes how many photos it was in. Bounding boxes are per photo, so they are dropped.
+ */
+export function mergeDetections(lists: ShelfDetection[][]): Array<ShelfDetection & { photos: number }> {
+  const map = new Map<string, ShelfDetection & { photos: number }>();
+  for (const list of lists) {
+    const seenHere = new Set<string>();
+    for (const d of list) {
+      const key = detectionKey(d);
+      const prev = map.get(key);
+      const { box_2d: _box, ...rest } = d;
+      if (!prev) {
+        map.set(key, { ...rest, photos: 1 });
+      } else {
+        const better = STATUS_RANK[d.status] > STATUS_RANK[prev.status];
+        map.set(key, {
+          ...prev,
+          status: better ? d.status : prev.status,
+          note: better ? d.note : prev.note,
+          confidence: Math.max(prev.confidence, d.confidence),
+          photos: prev.photos + (seenHere.has(key) ? 0 : 1),
+        });
+      }
+      seenHere.add(key);
+    }
+  }
+  return [...map.values()];
+}

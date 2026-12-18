@@ -35,3 +35,12 @@ test('UPI id validation', () => {
   assert.equal(isValidUpiId('not-an-upi'), false);
   assert.equal(isValidUpiId(''), false);
 });
+
+test('reminder without a UPI ID leaves out the pay link line', async () => {
+  const { buildReminderMessage } = await import('../src/lib/reminders');
+  const msg = buildReminderMessage({ amountPaise: 125000, shopName: 'Sharma Kirana', upiId: '', language: 'hinglish', tone: 'polite', origin: 'https://dukaansathi.cv' });
+  assert.ok(msg.includes('1,250'));
+  assert.ok(!msg.includes('/p/'));
+  assert.ok(!msg.includes('\u0000'));
+  assert.ok(!/\n{3,}/.test(msg));
+});

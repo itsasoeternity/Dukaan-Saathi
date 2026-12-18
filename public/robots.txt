@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /$
+Allow: /privacy
+Allow: /terms
+Disallow: /s/
+Disallow: /b/
+Disallow: /p/
+Disallow: /admin
+Disallow: /api/

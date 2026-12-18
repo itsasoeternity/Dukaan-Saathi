@@ -13,6 +13,7 @@ export type KhataIntent =
   | 'add_credit'
   | 'add_payment'
   | 'add_sale'
+  | 'add_expense'
   | 'query_balance'
   | 'list_overdue'
   | 'add_customer'
@@ -28,6 +29,9 @@ export interface ParsedKhata {
   candidate_customer_ids: string[];
   amount_paise: number | null;
   items_note: string | null;
+  /** add_expense only: whose expense (shop or the owner's own) and a guessed category */
+  expense_book?: 'business' | 'self';
+  expense_category?: string;
   confidence: number;
   needs_clarification: boolean;
   clarification_question: string | null;
@@ -46,6 +50,25 @@ const PAYMENT_PHRASES: Array<[RegExp, number]> = [
   [/\b(vasooli|wasooli|vasuli|wapas|vapas|lautaye|lautaya|lauta diye|chukaya|chuka diya|chukta|clear kiya|clear kar diya|settle)\b/, 3],
   [/\b(diye|diya|die|dia|de gaye|de gaya|de gayi|de diye|bheje|bheja|mile|mila|aaye|aaya|received|gpay|phonepe|paytm|upi se)\b/, 1.5],
   [/\bne\b/, 2],
+];
+
+const EXPENSE_PHRASES = /\b(kharcha|kharch|kharche|kharchaa|expense|expenses|kharida|bhara|bharwaya|recharge)\b/;
+const SELF_PHRASES = /\b(ghar|gharka|apna|apni|apne|personal|khud|mera|meri|family|bachche|bacchon)\b/;
+export const EXPENSE_CATEGORIES: Array<[RegExp, string, 'business' | 'self' | null]> = [
+  [/\b(kiraya|kiraaya|rent)\b/, 'Kiraya (rent)', 'business'],
+  [/\b(salary|tankhwah|tankha|staff|ladka|helper)\b/, 'Staff salary', 'business'],
+  [/\b(bhada|bhaada|transport|tempo|rickshaw)\b/, 'Bhada/Transport', 'business'],
+  [/\b(packing|polythene|thaili|carry bag)\b/, 'Packing saman', 'business'],
+  [/\b(repair|mistri|marammat)\b/, 'Repair', 'business'],
+  [/\b(bijli|light bill|electricity)\b/, 'Bijli', null],
+  [/\b(petrol|diesel|travel|auto|bus|train)\b/, 'Petrol/Travel', 'self'],
+  [/\b(sabzi|sabji|doodh|ration|ghar ka saman)\b/, 'Ghar ka saman', 'self'],
+  [/\b(khana|nashta|hotel|restaurant)\b/, 'Khana-peena', 'self'],
+  [/\b(dawai|dawa|doctor|hospital|medicine)\b/, 'Dawai/Doctor', 'self'],
+  [/\b(school|fees|fee|tuition|padhai|kitab)\b/, 'Bachche/Padhai', 'self'],
+  [/\b(recharge|mobile|internet|wifi)\b/, 'Phone/Internet', 'self'],
+  [/\b(kapde|kapda|shirt|saree|joote)\b/, 'Kapde', 'self'],
+  [/\b(gas|cylinder|paani)\b/, 'Bijli/Gas/Paani', 'self'],
 ];
 
 const SALE_PHRASES = /\b(bikri|bikree|sale|sales|bika|bike|becha|bechi|beche|galla|nakad bikri|cash sale|counter sale)\b/;
@@ -105,6 +128,9 @@ export function parseKhataText<C extends MatchableCustomer>(text: string, custom
   if (NEW_CUSTOMER_PHRASES.test(normalized)) {
     intent = 'add_customer';
     intentConfidence = 0.9;
+  } else if (amountPaise !== null && EXPENSE_PHRASES.test(normalized)) {
+    intent = 'add_expense';
+    intentConfidence = 0.9;
   } else if (amountPaise !== null && SALE_PHRASES.test(normalized)) {
     intent = 'add_sale';
     intentConfidence = 0.9;
@@ -144,16 +170,26 @@ export function parseKhataText<C extends MatchableCustomer>(text: string, custom
 
   // --- note ---
   const nameWords = new Set(namePhrase.split(' '));
-  const note = intent === 'add_credit' || intent === 'add_payment' || intent === 'add_sale'
+  const note = intent === 'add_credit' || intent === 'add_payment' || intent === 'add_sale' || intent === 'add_expense'
     ? extractNote(tokens, amount ? amount.end : null, nameWords)
     : null;
+
+  // --- expense: business or the owner's own, and a category ---
+  let expenseBook: 'business' | 'self' | undefined;
+  let expenseCategory: string | undefined;
+  if (intent === 'add_expense') {
+    const hit = EXPENSE_CATEGORIES.find(([re]) => re.test(normalized));
+    expenseCategory = hit?.[1] ?? 'Other';
+    expenseBook = SELF_PHRASES.test(normalized) ? 'self' : /\b(dukaan|dukan|shop|business)\b/.test(normalized) ? 'business' : hit?.[2] ?? 'business';
+    if (expenseBook === 'business' && expenseCategory === 'Petrol/Travel') expenseCategory = 'Bhada/Transport';
+  }
 
   // --- clarification ---
   const needsCustomer = intent === 'add_credit' || intent === 'add_payment' || intent === 'query_balance';
   let question: string | null = null;
   if (intent === 'unknown') {
     question = 'Samajh nahi aaya. Grahak ka naam aur rashi dobara boliye, jaise "Sharma ji ko 500 udhaar".';
-  } else if ((intent === 'add_credit' || intent === 'add_payment' || intent === 'add_sale') && amountPaise === null) {
+  } else if ((intent === 'add_credit' || intent === 'add_payment' || intent === 'add_sale' || intent === 'add_expense') && amountPaise === null) {
     question = 'Kitne rupaye? Rashi dobara boliye.';
   } else if (needsCustomer && match.ambiguous) {
     question = `Kaun se grahak? ${match.candidates.slice(0, 3).map((c) => c.customer.name).join(' / ')}`;
@@ -174,6 +210,7 @@ export function parseKhataText<C extends MatchableCustomer>(text: string, custom
     candidate_customer_ids: match.candidates.map((c) => c.customer.id),
     amount_paise: amountPaise,
     items_note: note,
+    ...(expenseBook ? { expense_book: expenseBook, expense_category: expenseCategory } : {}),
     confidence,
     needs_clarification: question !== null,
     clarification_question: question,

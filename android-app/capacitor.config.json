@@ -1,0 +1,13 @@
+{
+  "appId": "cv.dukaansathi.app",
+  "appName": "Dukaan Saathi",
+  "webDir": "www",
+  "server": {
+    "url": "https://dukaansathi.cv",
+    "androidScheme": "https",
+    "allowNavigation": ["dukaansathi.cv", "*.dukaansathi.cv"]
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}
